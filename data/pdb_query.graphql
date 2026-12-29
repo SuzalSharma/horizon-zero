@@ -1,0 +1,1 @@
+{ entries(entry_ids: ["1EMA", "1BNA", "4HHB"]) { rcsb_id struct { title } exptl { method } rcsb_entry_info { resolution_combined deposited_atom_count molecular_weight } rcsb_primary_citation { title year rcsb_journal_abbrev } } }

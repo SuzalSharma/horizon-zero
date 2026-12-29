@@ -1,0 +1,25 @@
+﻿{
+  "status": "success",
+  "results_count": 1,
+  "papers": [
+    {
+      "id": "2512.09637v1",
+      "title": "Dark-State-Mediated Efficient Energy Trapping in a Model GFP Chromophore",
+      "pdf_url": "https://arxiv.org/pdf/2512.09637v1",
+      "summary": "The functional properties of photoactive proteins are governed by the interplay between bright and dark excited states. While the bright states are well-studied, the dark states, which are fundamental to photostability and light harvesting, are notoriously difficult to characterize. Here, we report the direct observation and full characterization of an optically dark, low-lying singlet excited state in the isolated anion of the meta green fluorescent protein (GFP) chromophore. Using a combination of ultrafast time-resolved action-absorption and photoelectron spectroscopy, we have captured the formation of this state in 100 fs and measured its remarkably long lifetime of 94 ps. We unambiguously assign its charge-transfer character and reveal the precise trapping mechanism through high-level ab initio calculations. Our findings uncover a photoprotective mechanism in biomolecular anions where ultrafast internal conversion quenches electron emission, stabilizing long-lived electronic excitation even when the energy exceeds the electron detachment threshold.",
+      "published": "2025-12-10T13:26:31Z",
+      "comment": "28 pages, 9 figures",
+      "primary_category": "physics.chem-ph",
+      "journal_ref": "J. Am. Chem. Soc. 148, 16750 (2026)",
+      "doi": "10.1021/jacs.5c22023",
+      "authors": [
+        "Elisabeth Gruber",
+        "Lars H. Andersen",
+        "Laurence H. Stanley",
+        "Jan R. R. Verlet",
+        "Ivan S. Avdonin",
+        "Anastasia V. Bochenkova"
+      ]
+    }
+  ]
+}

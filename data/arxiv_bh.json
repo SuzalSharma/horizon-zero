@@ -1,0 +1,33 @@
+﻿{
+  "status": "success",
+  "results_count": 2,
+  "papers": [
+    {
+      "id": "2102.02592v2",
+      "title": "Why Do You Think It is a Black Hole?",
+      "pdf_url": "https://arxiv.org/pdf/2102.02592v2",
+      "summary": "This paper analyzes the experiment presented in 2019 by the Event Horizon Telescope (EHT) Collaboration that unveiled the first image of the supermassive black hole at the center of galaxy M87. The very first question asked by the EHT Collaboration was: What is the compact object at the center of galaxy M87? Does it have a horizon? Is it a Kerr black hole? In order to answer these questions, the EHT Collaboration first endorsed the working hypothesis that the central object is a black hole described by the Kerr metric, i.e. a spinning Kerr black hole as predicted by classical general relativity. They chose this hypothesis based on previous research and observations of the galaxy M87. After having adopted the Kerr black hole hypothesis, the EHT Collaboration proceeded to test it. They confronted this hypothesis with the data collected in the 2017 EHT experiment. They then compared the Kerr rotating black hole hypothesis with alternative explanations and finally found that their hypothesis was consistent with the data. In this paper, I describe the complex methods used to test the spinning Kerr black hole hypothesis. I conclude this paper with a discussion of the implications of the findings presented here with respect to Hawking radiation.",
+      "published": "2021-02-04T13:08:29Z",
+      "comment": "This paper is part of the research project: Sensitivity, Stability, and Computation, ERC grant number 834735",
+      "primary_category": "physics.hist-ph",
+      "authors": [
+        "Galina Weinstein"
+      ]
+    },
+    {
+      "id": "2405.04749v1",
+      "title": "Bayesian Black Hole Photogrammetry",
+      "pdf_url": "https://arxiv.org/pdf/2405.04749v1",
+      "summary": "We propose a simple, analytic dual-cone accretion model for horizon scale images of the cores of Low-Luminosity Active Galactic Nuclei (LLAGN), including those observed by the Event Horizon Telescope (EHT). Our underlying model is of synchrotron emission from an axisymmetric, magnetized plasma, which is constrained to flow within two oppositely oriented cones that are aligned with the black hole's spin axis. We show that this model can accurately reproduce images for a variety of time-averaged general relativistic magnetohydrodynamic (GRMHD) simulations, that it accurately recovers both the black hole and emission parameters from these simulations, and that it is sufficiently efficient to be used to measure these parameters in a Bayesian inference framework with radio interferometric data. We show that non-trivial topologies in the source image can result in non-trivial multi-modal solutions when applied to observations from a sparse array, such as the EHT 2017 observations of M87${}^*$. The presence of these degeneracies underscores the importance of employing Bayesian techniques that adequately sample the posterior space for the interpretation of EHT measurements. We fit our model to the EHT observations of M87${}^*$ and find a 95% Highest Posterior Density Interval (HPDI) for the mass-to-distance ratio of $\u03b8_g\\in(2.84,3.75)\\,\u03bc{\\rm as}$, and give an inclination of $\u03b8_{\\rm o}\\in(11^\\circ,24^\\circ)$. These new measurements are consistent with mass measurements from the EHT and stellar dynamical estimates (e.g., Gebhardt et al. 2011; EHTC et al. 2019a,b; Liepold et al. 2023), and with the spin axis inclination inferred from properties of the M87${}^*$ jet (e.g., Walker et al. 2018).",
+      "published": "2024-05-08T01:30:47Z",
+      "primary_category": "astro-ph.HE",
+      "doi": "10.3847/1538-4357/ad6b28",
+      "authors": [
+        "Dominic O. Chang",
+        "Michael D. Johnson",
+        "Paul Tiede",
+        "Daniel C. M. Palumbo"
+      ]
+    }
+  ]
+}

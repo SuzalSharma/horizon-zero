@@ -1,0 +1,66 @@
+{
+  "PropertyTable": {
+    "Properties": [
+      {
+        "CID": 5957,
+        "MolecularFormula": "C10H16N5O13P3",
+        "MolecularWeight": "507.18",
+        "XLogP": -5.7,
+        "ExactMass": "506.99574657",
+        "TPSA": 279,
+        "HBondDonorCount": 7,
+        "HBondAcceptorCount": 17,
+        "RotatableBondCount": 8,
+        "Title": "5'-Atp"
+      },
+      {
+        "CID": 2519,
+        "MolecularFormula": "C8H10N4O2",
+        "MolecularWeight": "194.19",
+        "XLogP": -0.1,
+        "ExactMass": "194.08037557",
+        "TPSA": 58.4,
+        "HBondDonorCount": 0,
+        "HBondAcceptorCount": 3,
+        "RotatableBondCount": 0,
+        "Title": "Caffeine"
+      },
+      {
+        "CID": 681,
+        "MolecularFormula": "C8H11NO2",
+        "MolecularWeight": "153.18",
+        "XLogP": -1,
+        "ExactMass": "153.078978593",
+        "TPSA": 66.5,
+        "HBondDonorCount": 3,
+        "HBondAcceptorCount": 3,
+        "RotatableBondCount": 2,
+        "Title": "Dopamine"
+      },
+      {
+        "CID": 445154,
+        "MolecularFormula": "C14H12O3",
+        "MolecularWeight": "228.24",
+        "XLogP": 3.1,
+        "ExactMass": "228.07864424",
+        "TPSA": 60.7,
+        "HBondDonorCount": 3,
+        "HBondAcceptorCount": 3,
+        "RotatableBondCount": 2,
+        "Title": "Resveratrol"
+      },
+      {
+        "CID": 123591,
+        "MolecularFormula": "C60",
+        "MolecularWeight": "720.6",
+        "XLogP": 18.3,
+        "ExactMass": "720",
+        "TPSA": 0,
+        "HBondDonorCount": 0,
+        "HBondAcceptorCount": 0,
+        "RotatableBondCount": 0,
+        "Title": "Fullerenes"
+      }
+    ]
+  }
+}
