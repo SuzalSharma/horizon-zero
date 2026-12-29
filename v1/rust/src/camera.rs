@@ -1,0 +1,233 @@
+//! Orbital + Free-Fly + Autopilot Director Spline Camera Controller.
+use crate::worlds::WorldDef;
+
+#[derive(Clone, Debug)]
+pub struct Camera {
+    pub dist: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub fov: f32,
+    pub target: [f32; 3],
+
+    pub t_dist: f32,
+    pub t_yaw: f32,
+    pub t_pitch: f32,
+    pub t_fov: f32,
+    pub t_target: [f32; 3],
+
+    pub pos: [f32; 3],
+    pub fwd: [f32; 3],
+    pub right: [f32; 3],
+    pub up: [f32; 3],
+
+    pub dragging: bool,
+    pub vel_yaw: f32,
+    pub vel_pitch: f32,
+    pub auto_orbit: bool,
+    pub director_t: f32,
+    pub manual_override_timer: f32,
+
+    pub key_left: bool,
+    pub key_right: bool,
+    pub key_fwd: bool,
+    pub key_back: bool,
+    pub key_down: bool,
+    pub key_up: bool,
+    pub key_boost: bool,
+}
+
+impl Camera {
+    pub fn new(world: &WorldDef) -> Self {
+        let mut cam = Self {
+            dist: world.cam_dist,
+            yaw: world.cam_yaw,
+            pitch: world.cam_pitch,
+            fov: world.cam_fov,
+            target: world.cam_target,
+            t_dist: world.cam_dist,
+            t_yaw: world.cam_yaw,
+            t_pitch: world.cam_pitch,
+            t_fov: world.cam_fov,
+            t_target: world.cam_target,
+            pos: [0.0, 2.0, 15.0],
+            fwd: [0.0, 0.0, -1.0],
+            right: [1.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+            dragging: false,
+            vel_yaw: 0.0,
+            vel_pitch: 0.0,
+            auto_orbit: true,
+            director_t: 0.0,
+            manual_override_timer: 0.0,
+            key_left: false,
+            key_right: false,
+            key_fwd: false,
+            key_back: false,
+            key_down: false,
+            key_up: false,
+            key_boost: false,
+        };
+        cam.recompute_basis();
+        cam
+    }
+
+    pub fn snap_to_world(&mut self, world: &WorldDef) {
+        self.dist = world.cam_dist;
+        self.t_dist = world.cam_dist;
+        self.yaw = world.cam_yaw;
+        self.t_yaw = world.cam_yaw;
+        self.pitch = world.cam_pitch;
+        self.t_pitch = world.cam_pitch;
+        self.fov = world.cam_fov;
+        self.t_fov = world.cam_fov;
+        self.target = world.cam_target;
+        self.t_target = world.cam_target;
+        self.vel_yaw = 0.0;
+        self.vel_pitch = 0.0;
+        self.director_t = 0.0;
+        self.manual_override_timer = 0.0;
+        self.recompute_basis();
+    }
+
+    pub fn drag_delta(&mut self, dx: f32, dy: f32) {
+        self.t_yaw -= dx * 0.0055;
+        self.t_pitch = (self.t_pitch + dy * 0.0048).clamp(-1.38, 1.38);
+        self.vel_yaw = -dx * 0.16;
+        self.vel_pitch = dy * 0.13;
+        self.manual_override_timer = 10.0;
+    }
+
+    pub fn zoom(&mut self, delta_y: f32) {
+        let sign = if delta_y > 0.0 { 1.0 } else if delta_y < 0.0 { -1.0 } else { 0.0 };
+        self.t_dist = (self.t_dist * (1.0 + sign * 0.09)).clamp(2.6, 34.0);
+        self.manual_override_timer = 10.0;
+    }
+
+    pub fn recompute_basis(&mut self) {
+        let cp = self.pitch.cos();
+        let sp = self.pitch.sin();
+        let cy = self.yaw.cos();
+        let sy = self.yaw.sin();
+
+        let ox = self.dist * cp * sy;
+        let oy = self.dist * sp;
+        let oz = self.dist * cp * cy;
+        self.pos = [self.target[0] + ox, self.target[1] + oy, self.target[2] + oz];
+
+        let mut fx = self.target[0] - self.pos[0];
+        let mut fy = self.target[1] - self.pos[1];
+        let mut fz = self.target[2] - self.pos[2];
+        let fl = (fx * fx + fy * fy + fz * fz).sqrt().max(1e-6);
+        fx /= fl; fy /= fl; fz /= fl;
+        self.fwd = [fx, fy, fz];
+
+        let mut rx = -fz;
+        let ry = 0.0_f32;
+        let mut rz = fx;
+        let rl = (rx * rx + rz * rz).sqrt().max(1e-6);
+        rx /= rl; rz /= rl;
+        self.right = [rx, ry, rz];
+
+        self.up = [
+            ry * fz - rz * fy,
+            rz * fx - rx * fz,
+            rx * fy - ry * fx,
+        ];
+    }
+
+    pub fn update(&mut self, dt: f32, world: &WorldDef, director_mode: bool, paused: bool, clock_secs: f32) {
+        let cdt = dt.min(0.05);
+        if self.manual_override_timer > 0.0 {
+            self.manual_override_timer = (self.manual_override_timer - cdt).max(0.0);
+        }
+
+        let speed = if self.key_boost { 2.4 } else { 1.0 };
+        if self.key_left { self.t_yaw -= cdt * 1.1 * speed; self.manual_override_timer = 6.0; }
+        if self.key_right { self.t_yaw += cdt * 1.1 * speed; self.manual_override_timer = 6.0; }
+        if self.key_fwd { self.t_dist = (self.t_dist - cdt * 5.2 * speed).max(2.6); self.manual_override_timer = 6.0; }
+        if self.key_back { self.t_dist = (self.t_dist + cdt * 5.2 * speed).min(34.0); self.manual_override_timer = 6.0; }
+        if self.key_down { self.t_pitch = (self.t_pitch - cdt * 0.8 * speed).max(-1.35); self.manual_override_timer = 6.0; }
+        if self.key_up { self.t_pitch = (self.t_pitch + cdt * 0.8 * speed).min(1.35); self.manual_override_timer = 6.0; }
+
+        if director_mode && world.director_path.len() >= 2 {
+            self.director_t += cdt * 0.068;
+            let pts = world.director_path;
+            let n = pts.len();
+            let u = self.director_t % (n as f32);
+            let i0 = u.floor() as usize % n;
+            let i1 = (i0 + 1) % n;
+            let f = u - u.floor();
+            let ease = f * f * (3.0 - 2.0 * f);
+            let a = &pts[i0];
+            let b = &pts[i1];
+            self.t_dist = a.dist + (b.dist - a.dist) * ease;
+            self.t_yaw = a.yaw + (b.yaw - a.yaw) * ease;
+            self.t_pitch = a.pitch + (b.pitch - a.pitch) * ease;
+            self.t_fov = a.fov + (b.fov - a.fov) * ease;
+            for k in 0..3 {
+                self.t_target[k] = a.target[k] + (b.target[k] - a.target[k]) * ease;
+            }
+        } else if !self.dragging && self.auto_orbit && !paused && self.manual_override_timer <= 0.0 {
+            let rate = if world.id == "hyperion" || world.id == "cycles" {
+                0.0
+            } else if world.id == "oceanus" {
+                0.025
+            } else {
+                0.055
+            };
+            self.t_yaw += cdt * rate;
+            if world.id == "gargantua" {
+                self.t_pitch = self.t_pitch * 0.996 + (0.145 + (clock_secs * 0.18).sin() * 0.05) * 0.004;
+            }
+        }
+
+        if !self.dragging {
+            self.t_yaw += self.vel_yaw * cdt;
+            self.t_pitch = (self.t_pitch + self.vel_pitch * cdt).clamp(-1.38, 1.38);
+            let damp = 0.06_f32.powf(cdt);
+            self.vel_yaw *= damp;
+            self.vel_pitch *= damp;
+        }
+
+        if !director_mode && !self.key_boost {
+            self.t_fov += (world.cam_fov - self.t_fov) * (cdt * 2.2).min(1.0);
+        }
+
+        self.t_pitch = self.t_pitch.clamp(-1.38, 1.38);
+        self.t_dist = self.t_dist.clamp(2.6, 34.0);
+        self.t_fov = self.t_fov.clamp(28.0, 86.0);
+
+        let k = 1.0 - (-cdt * 6.5).exp();
+        self.dist += (self.t_dist - self.dist) * k;
+        self.yaw += (self.t_yaw - self.yaw) * k;
+        self.pitch += (self.t_pitch - self.pitch) * k;
+        self.fov += (self.t_fov - self.fov) * k;
+        for i in 0..3 {
+            self.target[i] += (self.t_target[i] - self.target[i]) * k;
+        }
+        self.recompute_basis();
+    }
+
+    /// Project a 3D world point to screen pixels (x, y, depth, visible).
+    pub fn project(&self, wx: f32, wy: f32, wz: f32, width: f32, height: f32) -> (f32, f32, f32, bool) {
+        let rx = wx - self.pos[0];
+        let ry = wy - self.pos[1];
+        let rz = wz - self.pos[2];
+        let z = rx * self.fwd[0] + ry * self.fwd[1] + rz * self.fwd[2];
+        if z <= 0.15 {
+            return (0.0, 0.0, z, false);
+        }
+        let x = rx * self.right[0] + ry * self.right[1] + rz * self.right[2];
+        let y = rx * self.up[0] + ry * self.up[1] + rz * self.up[2];
+        let tan_half = (self.fov * std::f32::consts::PI / 360.0).tan();
+        let aspect = width / height.max(1.0);
+        let ndc_x = x / (z * tan_half * aspect);
+        let ndc_y = y / (z * tan_half);
+        (
+            (ndc_x * 0.5 + 0.5) * width,
+            (0.5 - ndc_y * 0.5) * height,
+            z,
+            ndc_x.abs() < 1.35 && ndc_y.abs() < 1.35,
+        )
+    }
+}

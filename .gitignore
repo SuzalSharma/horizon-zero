@@ -1,0 +1,10 @@
+target/
+bin/
+*.exe
+*.blend1
+*_settings.json
+*.log
+*.tmp
+__pycache__/
+.DS_Store
+Thumbs.db
