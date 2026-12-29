@@ -57,7 +57,7 @@ More renders in [`captures/v2/`](captures/v2/): `03_hyperion.png`, `13_kilonova.
 
 ## Quick Start (Prebuilt Release)
 
-1. Download **`horizon-zero-v2-windows-arm64.zip`** from [**Releases → `v2.0.0`**](https://github.com/SuzalSharma/horizon-zero-v2/releases/tag/v2.0.0) (or `v1.0.0` for the original Rust + HTML/WebGL2 build).
+1. Download **`horizon-zero-v2-windows-arm64.zip`** from [**Releases → `v2.0.0`**](https://github.com/SuzalSharma/horizon-zero/releases/tag/v2.0.0) (or `v1.0.0` for the original Rust + HTML/WebGL2 build).
 2. Extract anywhere and double-click **`run.bat`**.
 
 ## Build From Source
