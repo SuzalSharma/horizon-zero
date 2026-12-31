@@ -3,7 +3,9 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 fn default_true() -> bool { true }
-fn default_backend() -> String { "dx12".to_string() }
+fn default_backend() -> String {
+    if cfg!(target_os = "android") { "vulkan".to_string() } else { "dx12".to_string() }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppSettings {
@@ -48,12 +50,12 @@ impl Default for AppSettings {
             flare: 0.38,
             sharpness: 0.46,
             grain: 0.24,
-            quality: 2,
+            quality: if cfg!(target_os = "android") { 1 } else { 2 },
             auto_res: true,
             use_taa: true,
             fxaa: true,
             vsync: true,
-            graphics_backend: "dx12".to_string(),
+            graphics_backend: default_backend(),
             show_particles: true,
             volume: 0.58,
             ui_sfx_enabled: true,
@@ -66,15 +68,13 @@ impl Default for AppSettings {
 
 impl AppSettings {
     fn path() -> PathBuf {
-        let mut p = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
-        p.pop();
+        let mut p = crate::platform::settings_dir();
         p.push("horizon_zero_v3_settings.json");
         p
     }
 
     fn legacy_path() -> PathBuf {
-        let mut p = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
-        p.pop();
+        let mut p = crate::platform::settings_dir();
         p.push("horizon_zero_v2_settings.json");
         p
     }

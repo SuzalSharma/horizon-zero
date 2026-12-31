@@ -58,24 +58,8 @@ pub const WORLD_SHADERS: &[&str] = &[
 
 pub const MESH_PBR_WGSL: &str = include_str!("../shaders/mesh_pbr.wgsl");
 
-fn find_asset_path(filename: &str) -> Option<std::path::PathBuf> {
-    let mut candidates = Vec::new();
-    if let Ok(mut exe) = std::env::current_exe() {
-        exe.pop();
-        candidates.push(exe.join("assets").join(filename));
-        if let Some(p1) = exe.parent() {
-            if let Some(p2) = p1.parent() {
-                candidates.push(p2.join("assets").join(filename));
-            }
-        }
-    }
-    candidates.push(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets").join(filename));
-    candidates.into_iter().find(|p| p.exists())
-}
-
 fn load_hzmesh(device: &wgpu::Device, key: &str, filename: &str) -> Option<(wgpu::Buffer, u32)> {
-    let path = find_asset_path(filename)?;
-    let bytes = std::fs::read(&path).ok()?;
+    let bytes = crate::platform::read_asset(filename)?;
     if bytes.len() < 8 || &bytes[0..4] != b"HZMS" { return None; }
     let vcount = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
     if vcount == 0 || bytes.len() < 8 + (vcount as usize) * 48 { return None; }
@@ -84,7 +68,7 @@ fn load_hzmesh(device: &wgpu::Device, key: &str, filename: &str) -> Option<(wgpu
         contents: &bytes[8..8 + (vcount as usize) * 48],
         usage: wgpu::BufferUsages::VERTEX,
     });
-    println!("  LOADED MESH {:10} | {:>6} tris | {}", key, vcount / 3, path.display());
+    crate::platform::log_info(&format!("  LOADED MESH {:10} | {:>6} tris | {}", key, vcount / 3, filename));
     Some((buf, vcount))
 }
 
@@ -831,9 +815,10 @@ impl HorizonEngine {
             }
         }
 
+        let max_workers = if cfg!(target_os = "android") { 2 } else { 4 };
         let worker_count = std::thread::available_parallelism()
-            .map(|n| n.get().saturating_sub(2).clamp(2, 4))
-            .unwrap_or(3);
+            .map(|n| n.get().saturating_sub(2).clamp(2, max_workers))
+            .unwrap_or(2);
         let active_workers = Arc::new(AtomicUsize::new(0));
 
         // 1. Dedicated lane for heavy 51 KB solar_system so it NEVER blocks fast exhibits like B-DNA / JWST!

@@ -290,7 +290,8 @@ pub fn draw_loading_screen(ctx: &egui::Context, state: &mut AppState, status: &s
                 ui.add_space(10.0);
                 ui.label(RichText::new(status).font(FontId::monospace(9.0)).color(TEXT_SECONDARY));
                 ui.add_space(2.0);
-                ui.label(RichText::new(format!("{elapsed:.1}s  ·  Initializing DX12 pipeline")).font(FontId::monospace(7.8)).color(TEXT_MUTED));
+                let api_lbl = if cfg!(target_os = "android") { "Vulkan" } else { "DX12" };
+                ui.label(RichText::new(format!("{elapsed:.1}s  ·  Initializing {api_lbl} pipeline")).font(FontId::monospace(7.8)).color(TEXT_MUTED));
             });
         });
 }
@@ -492,7 +493,11 @@ fn draw_home_screen(
                 });
                 ui.add_space(6.0);
                 ui.label(
-                    RichText::new("Pure Rust wgpu DX12  ·  Enter / Space to start  ·  Solar System Scope (CC BY 4.0) · NASA · RCSB PDB · PubChem · arXiv")
+                    RichText::new(if cfg!(target_os = "android") {
+                        "Pure Rust wgpu Vulkan  ·  Drag to orbit · Pinch to zoom · Tap to inspect  ·  Solar System Scope (CC BY 4.0) · NASA · RCSB PDB · PubChem · arXiv"
+                    } else {
+                        "Pure Rust wgpu DX12  ·  Enter / Space to start  ·  Solar System Scope (CC BY 4.0) · NASA · RCSB PDB · PubChem · arXiv"
+                    })
                         .size(8.2)
                         .color(TEXT_MUTED),
                 );
@@ -648,7 +653,12 @@ fn draw_settings_screen(
                             0 => {
                                 section_hdr(ui, "GRAPHICS API  (APPLIES ON RESTART)");
                                 ui.horizontal(|ui| {
-                                    for (key, lbl) in [("dx12", "DirectX 12"), ("vulkan", "Vulkan"), ("auto", "Auto")] {
+                                    let bk_opts: &[(&str, &str)] = if cfg!(target_os = "android") {
+                                        &[("vulkan", "Vulkan"), ("gl", "OpenGL ES"), ("auto", "Auto")]
+                                    } else {
+                                        &[("dx12", "DirectX 12"), ("vulkan", "Vulkan"), ("auto", "Auto")]
+                                    };
+                                    for &(key, lbl) in bk_opts {
                                         if quiet_chip(ui, lbl, state.settings.graphics_backend == key, acc).clicked() {
                                             state.settings.graphics_backend = key.to_string();
                                             act.settings_dirty = true;

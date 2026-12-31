@@ -146,6 +146,8 @@ Download from [**Releases → `v3.0.1`**](https://github.com/SuzalSharma/horizon
 - **Portable Zip (extract anywhere and run `horizon-zero-v3.exe`):**
   - `horizon-zero-v3.0.1-windows-x64.zip`
   - `horizon-zero-v3.0.1-windows-arm64.zip`
+- **Android APK (Android 8.0+ / API 26–35, `arm64-v8a`, Vulkan + OpenGL ES 3 fallback, 16 KB aligned, multi-touch):**
+  - `HORIZON-ZERO-v3.0.1-android-arm64.apk` (63.88 MB — sideload or `adb install -r`; signed with a dev keystore, statically verified, awaiting physical-device testing)
 
 ### Key Controls
 - **`Click` / `Double-click`** — Inspect any Solar System body, `.hzmesh` atom/bond/chain/mirror/module, or hero Cosmos region (double-click to zoom in)
@@ -170,6 +172,12 @@ Build the Inno Setup 6 installers:
 ```powershell
 ISCC.exe /DArch=arm64 /DAppVersion=3.0.1 /DExePath=..\bin\horizon-zero-v3.exe installer\horizon-zero-v3.iss
 ISCC.exe /DArch=x64   /DAppVersion=3.0.1 /DExePath=..\dist\horizon-zero-v3-x64.exe installer\horizon-zero-v3.iss
+```
+
+Build the Android (`arm64-v8a`) APK (requires Android SDK/NDK r27+, `aarch64-linux-android` Rust target, JDK `jar`/`keytool`):
+
+```powershell
+.\android_pkg\build_apk.ps1 -Version 3.0.1
 ```
 
 ---

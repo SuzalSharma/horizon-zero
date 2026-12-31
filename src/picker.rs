@@ -4,7 +4,6 @@
 //! JWST mirror/sunshield, or Endurance module returns instant (<0.05ms) real physical metadata.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 #[derive(Clone, Debug)]
 pub struct PartInfo {
@@ -74,8 +73,7 @@ pub struct PickMesh {
 
 impl PickMesh {
     fn load(filename: &str) -> Option<Self> {
-        let path = find_asset_path(filename)?;
-        let bytes = std::fs::read(&path).ok()?;
+        let bytes = crate::platform::read_asset(filename)?;
         if bytes.len() < 8 || &bytes[0..4] != b"HZMS" { return None; }
         let vcount = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
         if vcount < 3 || bytes.len() < 8 + vcount * 48 { return None; }
@@ -226,21 +224,6 @@ fn moller_trumbore(ro: [f32; 3], rd: [f32; 3], v0: [f32; 3], e1: [f32; 3], e2: [
     if v < 0.0 || u + v > 1.0 { return None; }
     let t = f * (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]);
     if t > 0.0 { Some(t) } else { None }
-}
-
-fn find_asset_path(filename: &str) -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Ok(mut exe) = std::env::current_exe() {
-        exe.pop();
-        candidates.push(exe.join("assets").join(filename));
-        if let Some(p1) = exe.parent() {
-            if let Some(p2) = p1.parent() {
-                candidates.push(p2.join("assets").join(filename));
-            }
-        }
-    }
-    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets").join(filename));
-    candidates.into_iter().find(|p| p.exists())
 }
 
 /// Exact inverse & forward transform matching `shaders/mesh_pbr.wgsl` `vs_mesh`.

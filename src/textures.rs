@@ -2,7 +2,6 @@
 //! Loads 11 GPU textures with gamma-correct box-filtered mipmaps into a single shared `@group(1)`
 //! bind group used across all 33 WGSL scenes for Universe-Sandbox-caliber photorealism.
 
-use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 pub struct CosmicTextures {
@@ -12,24 +11,8 @@ pub struct CosmicTextures {
     pub total_mb: f32,
 }
 
-fn find_tex_path(rel: &str) -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Ok(mut exe) = std::env::current_exe() {
-        exe.pop();
-        candidates.push(exe.join("assets").join("textures").join(rel));
-        if let Some(p1) = exe.parent() {
-            if let Some(p2) = p1.parent() {
-                candidates.push(p2.join("assets").join("textures").join(rel));
-            }
-        }
-    }
-    candidates.push(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("assets")
-            .join("textures")
-            .join(rel),
-    );
-    candidates.into_iter().find(|p| p.exists())
+fn load_tex_bytes(rel: &str) -> Option<Vec<u8>> {
+    crate::platform::read_asset(&format!("textures/{rel}"))
 }
 
 fn srgb_to_lin_lut() -> [f32; 256] {
@@ -178,8 +161,8 @@ fn upload_rgba_mipmapped(
     (tex, view, bytes_uploaded)
 }
 
-fn load_rgba_file(path: &Path) -> Result<(Vec<u8>, u32, u32), String> {
-    let img = image::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+fn load_rgba_bytes(rel: &str, bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), String> {
+    let img = image::load_from_memory(bytes).map_err(|e| format!("{rel}: {e}"))?;
     let rgba = img.to_rgba8();
     let (w, h) = rgba.dimensions();
     Ok((rgba.into_raw(), w, h))
@@ -205,6 +188,8 @@ impl CosmicTextures {
         let hw_max = device.limits().max_texture_dimension_2d.max(512);
         let max_dim = if is_software {
             1024.min(hw_max)
+        } else if cfg!(target_os = "android") {
+            2048.min(hw_max)
         } else if is_mobile_gpu {
             4096.min(hw_max)
         } else {
@@ -216,8 +201,8 @@ impl CosmicTextures {
 
         let mut load_tex = |label: &str, rel: &str, srgb: bool, fallback: [u8; 4], cap: u32| -> (wgpu::Texture, wgpu::TextureView) {
             let use_cap = max_dim.min(cap);
-            if let Some(p) = find_tex_path(rel) {
-                match load_rgba_file(&p) {
+            if let Some(raw) = load_tex_bytes(rel) {
+                match load_rgba_bytes(rel, &raw) {
                     Ok((data, w, h)) => {
                         let (tex, view, bytes) = upload_rgba_mipmapped(device, queue, label, data, w, h, srgb, use_cap, &lut);
                         loaded_count += 1;
@@ -225,7 +210,7 @@ impl CosmicTextures {
                         return (tex, view);
                     }
                     Err(e) => {
-                        eprintln!("[TEX WARN] failed to load {rel}: {e}");
+                        crate::platform::log_err(&format!("[TEX WARN] failed to load {rel}: {e}"));
                     }
                 }
             }
@@ -246,7 +231,13 @@ impl CosmicTextures {
         drop(load_tex);
 
         // Pack Mercury, Venus, Uranus, Neptune into one 2x2 sRGB atlas respecting hardware max_texture_dimension_2d
-        let qw = if is_software { 512u32 } else { 2048u32.min(hw_max / 2) }.max(256);
+        let qw = if is_software {
+            512u32
+        } else if cfg!(target_os = "android") {
+            1024u32.min(hw_max / 2)
+        } else {
+            2048u32.min(hw_max / 2)
+        }.max(256);
         let qh = qw / 2;
         let aw = qw * 2;
         let ah = qh * 2;
@@ -259,8 +250,8 @@ impl CosmicTextures {
         ];
         let mut outer_ok = 0usize;
         for (fname, qx, qy) in quads {
-            if let Some(p) = find_tex_path(fname) {
-                if let Ok(img) = image::open(&p) {
+            if let Some(bytes) = load_tex_bytes(fname) {
+                if let Ok(img) = image::load_from_memory(&bytes) {
                     let resized = img.resize_exact(qw, qh, image::imageops::FilterType::Triangle).to_rgba8();
                     let raw = resized.as_raw();
                     for y in 0..qh {
@@ -280,14 +271,14 @@ impl CosmicTextures {
         }
 
         // Pack earth_normal (RG) + earth_spec (B=ocean mask) into one fast linear RGBA texture!
-        let (_, v_ens) = match (find_tex_path("earth_normal.jpg"), find_tex_path("earth_spec.jpg")) {
-            (Some(pn), Some(ps)) => match (load_rgba_file(&pn), load_rgba_file(&ps)) {
+        let (_, v_ens) = match (load_tex_bytes("earth_normal.jpg"), load_tex_bytes("earth_spec.jpg")) {
+            (Some(bn), Some(bs)) => match (load_rgba_bytes("earth_normal.jpg", &bn), load_rgba_bytes("earth_spec.jpg", &bs)) {
                 (Ok((mut dn, wn, hn)), Ok((ds, ws, hs))) if wn == ws && hn == hs => {
                     for i in 0..(wn * hn) as usize {
                         dn[i * 4 + 2] = ds[i * 4]; // B = ocean specular (white=ocean, black=land)
                         dn[i * 4 + 3] = 255;
                     }
-                    let (t, v, bytes) = upload_rgba_mipmapped(device, queue, "t_earth_norm_spec", dn, wn, hn, false, 2048, &lut);
+                    let (t, v, bytes) = upload_rgba_mipmapped(device, queue, "t_earth_norm_spec", dn, wn, hn, false, max_dim.min(2048), &lut);
                     loaded_count += 1;
                     total_bytes += bytes;
                     (t, v)
@@ -360,10 +351,10 @@ impl CosmicTextures {
         });
 
         let total_mb = total_bytes as f32 / (1024.0 * 1024.0);
-        println!(
+        crate::platform::log_info(&format!(
             "  LOADED COSMIC TEXTURES: {loaded_count}/12 maps (+4 outer planets packed) | cap={max_dim}px | {total_mb:.1} MB VRAM (mipmapped) in {}ms",
             t0.elapsed().as_millis()
-        );
+        ));
 
         Self { bgl, bg, loaded_count, total_mb }
     }
