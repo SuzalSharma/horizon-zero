@@ -11,6 +11,7 @@ mod engine;
 mod labs;
 mod math;
 mod physics;
+mod picker;
 mod solar;
 mod state;
 mod textures;
@@ -346,6 +347,8 @@ struct HorizonApp {
     last_cursor: Option<(f32, f32)>,
     press_pos: Option<(f32, f32)>,
     last_click: Option<(Instant, (f32, f32), Option<usize>)>,
+    picker: Option<picker::PartPicker>,
+    picker_rx: Option<mpsc::Receiver<picker::PartPicker>>,
     quit_requested: bool,
 }
 
@@ -375,7 +378,7 @@ impl HorizonApp {
 
         let mut app = Self {
             gpu: None, state, cam, geodesic, audio, labs: Labs::new(),
-            last_cursor: None, press_pos: None, last_click: None, quit_requested: false,
+            last_cursor: None, press_pos: None, last_click: None, picker: None, picker_rx: None, quit_requested: false,
         };
         if let Some(fi) = legacy_focus {
             app.focus_solar(fi, true);
@@ -441,8 +444,39 @@ impl HorizonApp {
                 }
             }
         } else {
-            self.state.inspect_world_card = !self.state.inspect_world_card;
-            self.audio.play_ui(if self.state.inspect_world_card { UiSound::DrawerOpen } else { UiSound::DrawerClose }, 0.0);
+            let (vw, vh) = self.gpu.as_ref().map(|g| (g.config.width as f32, g.config.height as f32)).unwrap_or((1280.0, 720.0));
+            let rd = self.cam.ray_from_screen(x, y, vw, vh);
+            let w = &WORLDS[self.state.world_idx];
+            let picked_part = self.picker.as_ref().and_then(|pk| {
+                pk.pick(w.id, w.mesh_key, w.spin_axis, self.cam.pos, rd, self.state.world_time, self.state.param_a)
+            });
+            let picked_id = picked_part.as_ref().map(|p| p.part_id as usize);
+            let now = Instant::now();
+            let is_dbl = self.last_click.as_ref().map(|(t, (lx, ly), lp)| {
+                now.duration_since(*t).as_millis() < 360
+                    && ((x - lx).hypot(y - ly)) < 7.0
+                    && *lp == picked_id
+            }).unwrap_or(false);
+            self.last_click = Some((now, (x, y), picked_id));
+
+            if let Some(part) = picked_part {
+                self.state.inspect_world_card = false;
+                if is_dbl {
+                    self.cam.t_target = part.world_pos;
+                    self.cam.t_dist = (self.cam.t_dist * 0.56).clamp(1.0, 28.0);
+                    self.cam.manual_override_timer = 18.0;
+                    self.state.toast(format!("FOCUS · {}", part.name), 2.0);
+                } else {
+                    self.state.toast(format!("INFO · {} — Dbl-click to zoom in", part.name), 1.9);
+                }
+                self.state.inspected_part = Some(part);
+                self.audio.play_ui(UiSound::Click, 0.0);
+            } else if self.state.inspected_part.is_some() {
+                self.state.inspected_part = None;
+            } else {
+                self.state.inspect_world_card = !self.state.inspect_world_card;
+                self.audio.play_ui(if self.state.inspect_world_card { UiSound::DrawerOpen } else { UiSound::DrawerClose }, 0.0);
+            }
         }
     }
 
@@ -453,6 +487,8 @@ impl HorizonApp {
         self.state.solar_focus = None;
         self.state.hovered_solar_body = None;
         self.state.inspected_solar_body = None;
+        self.state.hovered_part = None;
+        self.state.inspected_part = None;
         self.state.inspect_world_card = false;
         let w = &WORLDS[idx];
         self.state.settings.world_id = w.id.to_string();
@@ -614,6 +650,13 @@ impl ApplicationHandler for HorizonApp {
         );
         let egui_renderer = egui_wgpu::Renderer::new(&device, format, egui_wgpu::RendererOptions::default());
 
+        // Load 2-level CPU picking BVHs for all 9 .hzmesh assets off the UI thread (zero startup lag!)
+        let (pick_tx, pick_rx) = mpsc::channel::<picker::PartPicker>();
+        std::thread::spawn(move || {
+            let _ = pick_tx.send(picker::PartPicker::load_all());
+        });
+        self.picker_rx = Some(pick_rx);
+
         // Spawn non-blocking background loader: textures + meshes + initial exhibit ONLY so window is 60 FPS immediately!
         let (load_tx, load_rx) = mpsc::channel::<BgLoadMsg>();
         let shader_pq = Arc::new(Mutex::new(VecDeque::new()));
@@ -689,15 +732,26 @@ impl ApplicationHandler for HorizonApp {
                             self.cam.drag_delta(dx, dy);
                         }
                     }
-                    if WORLDS[self.state.world_idx].id == "solar_system" && !self.cam.dragging && !self.cam.panning {
+                    if !self.cam.dragging && !self.cam.panning {
                         let (vw, vh) = self.gpu.as_ref().map(|g| (g.config.width as f32, g.config.height as f32)).unwrap_or((1280.0, 720.0));
                         let rd = self.cam.ray_from_screen(x, y, vw, vh);
-                        self.state.hovered_solar_body = solar::pick_body(self.cam.pos, rd, self.state.world_time, self.state.param_a, self.state.param_b).map(|(i, _)| i);
+                        let w = &WORLDS[self.state.world_idx];
+                        if w.id == "solar_system" {
+                            self.state.hovered_solar_body = solar::pick_body(self.cam.pos, rd, self.state.world_time, self.state.param_a, self.state.param_b).map(|(i, _)| i);
+                            self.state.hovered_part = None;
+                        } else {
+                            self.state.hovered_solar_body = None;
+                            self.state.hovered_part = self.picker.as_ref().and_then(|pk| {
+                                pk.pick(w.id, w.mesh_key, w.spin_axis, self.cam.pos, rd, self.state.world_time, self.state.param_a)
+                            });
+                        }
                     } else {
                         self.state.hovered_solar_body = None;
+                        self.state.hovered_part = None;
                     }
                 } else {
                     self.state.hovered_solar_body = None;
+                    self.state.hovered_part = None;
                 }
                 self.last_cursor = Some((x, y));
             }
@@ -789,6 +843,7 @@ impl ApplicationHandler for HorizonApp {
                                 else if self.state.zoom_menu_open { self.state.zoom_menu_open = false; }
                                 else if self.state.panel_open { self.state.panel_open = false; }
                                 else if self.state.inspected_solar_body.is_some() { self.state.inspected_solar_body = None; }
+                                else if self.state.inspected_part.is_some() { self.state.inspected_part = None; }
                                 else if self.state.inspect_world_card { self.state.inspect_world_card = false; }
                                 else { event_loop.exit(); }
                             }
@@ -900,8 +955,25 @@ impl HorizonApp {
         };
 
         self.state.sim_time += dt;
+        if let Some(rx) = &self.picker_rx {
+            if let Ok(pk) = rx.try_recv() {
+                self.picker = Some(pk);
+                self.picker_rx = None;
+            }
+        }
         if !self.state.paused {
             self.state.world_time += dt * self.state.time_scale;
+        }
+        {
+            let w_cur = &WORLDS[self.state.world_idx];
+            if w_cur.mesh_key.is_some() {
+                if let Some(ref mut ip) = self.state.inspected_part {
+                    ip.world_pos = picker::local_to_world(ip.local_pos, w_cur.spin_axis, self.state.world_time, self.state.param_a);
+                }
+                if let Some(ref mut hp) = self.state.hovered_part {
+                    hp.world_pos = picker::local_to_world(hp.local_pos, w_cur.spin_axis, self.state.world_time, self.state.param_a);
+                }
+            }
         }
         self.state.warp *= (-dt * 3.8).exp();
         self.state.flash *= (-dt * 5.2).exp();
@@ -1109,6 +1181,13 @@ impl HorizonApp {
                         self.cam.snap_to_world(world);
                     }
                     if act.reset_res { eng.reset_res_scale(); }
+                    if act.focus_part {
+                        if let Some(ref ip) = self.state.inspected_part {
+                            self.cam.t_target = ip.world_pos;
+                            self.cam.t_dist = (self.cam.t_dist * 0.56).clamp(1.0, 28.0);
+                            self.cam.manual_override_timer = 18.0;
+                        }
+                    }
                     if act.update_vsync {
                         g.config.present_mode = pick_present_mode(&g.present_modes, self.state.settings.vsync);
                         g.needs_reconfigure = true;

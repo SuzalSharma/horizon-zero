@@ -6,7 +6,7 @@
   #define Arch "arm64"
 #endif
 #ifndef AppVersion
-  #define AppVersion "3.0.0"
+  #define AppVersion "3.0.1"
 #endif
 #ifndef ExePath
   #define ExePath "..\bin\horizon-zero-v2.exe"

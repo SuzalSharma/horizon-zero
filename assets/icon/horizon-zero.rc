@@ -1,8 +1,8 @@
 1 ICON "assets/icon/horizon-zero.ico"
 
 1 VERSIONINFO
-FILEVERSION 3,0,0,0
-PRODUCTVERSION 3,0,0,0
+FILEVERSION 3,0,1,0
+PRODUCTVERSION 3,0,1,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x00040004L
@@ -15,12 +15,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "SuzalSharma"
             VALUE "FileDescription", "HORIZON // ZERO v3 - Cosmic & Science Observatory"
-            VALUE "FileVersion", "3.0.0.0"
+            VALUE "FileVersion", "3.0.1.0"
             VALUE "InternalName", "horizon-zero"
             VALUE "LegalCopyright", "Copyright (c) 2026 SuzalSharma"
             VALUE "OriginalFilename", "horizon-zero-v2.exe"
             VALUE "ProductName", "HORIZON // ZERO v3"
-            VALUE "ProductVersion", "3.0.0"
+            VALUE "ProductVersion", "3.0.1"
         END
     END
     BLOCK "VarFileInfo"

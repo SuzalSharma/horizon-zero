@@ -776,6 +776,14 @@ impl HorizonEngine {
                 self.compile_errors.push((idx, e));
             }
         }
+        if let Some(p) = self.world_pipelines.get(idx).and_then(|p| p.as_ref()).cloned() {
+            let shader_idx = WORLDS[idx].bg_shader_idx;
+            for (other_i, ow) in WORLDS.iter().enumerate() {
+                if ow.bg_shader_idx == shader_idx && self.world_pipelines[other_i].is_none() {
+                    self.world_pipelines[other_i] = Some(p.clone());
+                }
+            }
+        }
         if idx == self.last_world_idx {
             self.accum_count = 0;
         }
@@ -787,17 +795,29 @@ impl HorizonEngine {
         priority_q: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<usize>>>,
         tx: std::sync::mpsc::Sender<BgLoadMsg>,
     ) {
-        let device = self.device.clone();
-        let layout = self.scene_pl.clone();
-        let hdr_format = self.hdr_format;
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc, Mutex,
+        };
         let total = WORLDS.len();
         let initial_done = usize::from(self.has_world_pipeline(initial_idx));
+        let done_counter = Arc::new(AtomicUsize::new(initial_done));
+        let started = Arc::new(Mutex::new(vec![false; total]));
+        let shader_cache: Arc<Mutex<Vec<Option<wgpu::RenderPipeline>>>> =
+            Arc::new(Mutex::new(vec![None; WORLD_SHADERS.len()]));
+        if initial_idx < total {
+            started.lock().unwrap()[initial_idx] = true;
+            if let Some(p) = self.world_pipelines[initial_idx].as_ref() {
+                shader_cache.lock().unwrap()[WORLDS[initial_idx].bg_shader_idx] = Some(p.clone());
+            }
+        }
 
-        // Seed queue: Home Screen showcase hero worlds first, then remaining catalog order
+        // Fast-first ordering: put lightweight Home Screen heroes first, isolate 51 KB solar_system on its own lane!
+        let solar_idx = WORLDS.iter().position(|w| w.id == "solar_system");
         {
             let mut q = priority_q.lock().unwrap();
-            let preferred = ["gargantua", "solar_system", "jwst", "dna", "caffeine"];
-            for pid in preferred {
+            let fast_preferred = ["dna", "jwst", "caffeine", "gfp", "hhb", "endurance", "gargantua", "atp", "c60", "dopamine"];
+            for pid in fast_preferred {
                 if let Some(i) = WORLDS.iter().position(|w| w.id == pid) {
                     if i != initial_idx && !q.contains(&i) {
                         q.push_back(i);
@@ -805,46 +825,146 @@ impl HorizonEngine {
                 }
             }
             for i in 0..total {
-                if i != initial_idx && !q.contains(&i) {
+                if i != initial_idx && Some(i) != solar_idx && !q.contains(&i) {
                     q.push_back(i);
                 }
             }
         }
 
-        std::thread::spawn(move || {
-            let mut done = initial_done;
-            let mut compiled = vec![false; total];
-            if initial_idx < total {
-                compiled[initial_idx] = true;
-            }
-            loop {
-                let next_idx = {
-                    let mut q = priority_q.lock().unwrap();
-                    let mut pick = None;
-                    while let Some(cand) = q.pop_front() {
-                        if cand < total && !compiled[cand] {
-                            pick = Some(cand);
-                            break;
+        let worker_count = std::thread::available_parallelism()
+            .map(|n| n.get().saturating_sub(2).clamp(2, 4))
+            .unwrap_or(3);
+        let active_workers = Arc::new(AtomicUsize::new(0));
+
+        // 1. Dedicated lane for heavy 51 KB solar_system so it NEVER blocks fast exhibits like B-DNA / JWST!
+        if let Some(sidx) = solar_idx {
+            if sidx != initial_idx {
+                let device = self.device.clone();
+                let layout = self.scene_pl.clone();
+                let hdr_format = self.hdr_format;
+                let tx_s = tx.clone();
+                let done_c = Arc::clone(&done_counter);
+                let started_s = Arc::clone(&started);
+                let sc_s = Arc::clone(&shader_cache);
+                let aw_s = Arc::clone(&active_workers);
+                aw_s.fetch_add(1, Ordering::SeqCst);
+                std::thread::spawn(move || {
+                    {
+                        let mut st = started_s.lock().unwrap();
+                        if !st[sidx] { st[sidx] = true; } else {
+                            if aw_s.fetch_sub(1, Ordering::SeqCst) == 1 { let _ = tx_s.send(BgLoadMsg::AllDone); }
+                            return;
                         }
                     }
-                    pick
-                };
-                let Some(idx) = next_idx else { break; };
-                compiled[idx] = true;
-                let w = &WORLDS[idx];
-                let _ = tx.send(BgLoadMsg::Status(format!("{} · {}", w.index, w.name)));
-                let res = if w.bg_shader_idx < WORLD_SHADERS.len() {
-                    Self::compile_world_pipeline(&device, &layout, hdr_format, w.id, WORLD_SHADERS[w.bg_shader_idx])
-                } else {
-                    Err("Missing shader index".to_string())
-                };
-                done += 1;
-                if tx.send(BgLoadMsg::PipelineDone { idx, res, done, total }).is_err() {
-                    return;
-                }
+                    let w = &WORLDS[sidx];
+                    let t0 = std::time::Instant::now();
+                    let res = Self::compile_world_pipeline_fast(&device, &layout, hdr_format, w.id, WORLD_SHADERS[w.bg_shader_idx]);
+                    if let Ok(ref p) = res {
+                        sc_s.lock().unwrap()[w.bg_shader_idx] = Some(p.clone());
+                    }
+                    let ms = t0.elapsed().as_millis();
+                    if ms >= 1500 {
+                        println!("  [SHADER] {:<14} compiled in {:.2}s (dedicated lane)", w.id, ms as f32 / 1000.0);
+                    }
+                    let done = done_c.fetch_add(1, Ordering::SeqCst) + 1;
+                    let _ = tx_s.send(BgLoadMsg::PipelineDone { idx: sidx, res, done, total });
+                    if aw_s.fetch_sub(1, Ordering::SeqCst) == 1 {
+                        let _ = tx_s.send(BgLoadMsg::AllDone);
+                    }
+                });
             }
-            let _ = tx.send(BgLoadMsg::AllDone);
+        }
+
+        // 2. Parallel fast worker pool for the remaining 31 exhibits (deduping shared bg_shader_idx!)
+        for _ in 0..worker_count {
+            let device = self.device.clone();
+            let layout = self.scene_pl.clone();
+            let hdr_format = self.hdr_format;
+            let tx_w = tx.clone();
+            let pq_w = Arc::clone(&priority_q);
+            let done_c = Arc::clone(&done_counter);
+            let started_w = Arc::clone(&started);
+            let sc_w = Arc::clone(&shader_cache);
+            let aw_w = Arc::clone(&active_workers);
+            aw_w.fetch_add(1, Ordering::SeqCst);
+            std::thread::spawn(move || {
+                loop {
+                    let next_idx = {
+                        let mut q = pq_w.lock().unwrap();
+                        let mut st = started_w.lock().unwrap();
+                        let mut pick = None;
+                        while let Some(cand) = q.pop_front() {
+                            if cand < total && !st[cand] {
+                                st[cand] = true;
+                                pick = Some(cand);
+                                break;
+                            }
+                        }
+                        pick
+                    };
+                    let Some(idx) = next_idx else { break; };
+                    let w = &WORLDS[idx];
+                    let _ = tx_w.send(BgLoadMsg::Status(format!("{} · {}", w.index, w.name)));
+                    let cached = sc_w.lock().unwrap()[w.bg_shader_idx].clone();
+                    let res = if let Some(p) = cached {
+                        Ok(p)
+                    } else if w.bg_shader_idx < WORLD_SHADERS.len() {
+                        let t0 = std::time::Instant::now();
+                        let r = Self::compile_world_pipeline_fast(&device, &layout, hdr_format, w.id, WORLD_SHADERS[w.bg_shader_idx]);
+                        let ms = t0.elapsed().as_millis();
+                        if ms >= 1500 {
+                            println!("  [SHADER] {:<14} compiled in {:.2}s", w.id, ms as f32 / 1000.0);
+                        }
+                        if let Ok(ref p) = r {
+                            sc_w.lock().unwrap()[w.bg_shader_idx] = Some(p.clone());
+                        }
+                        r
+                    } else {
+                        Err("Missing shader index".to_string())
+                    };
+                    let done = done_c.fetch_add(1, Ordering::SeqCst) + 1;
+                    if tx_w.send(BgLoadMsg::PipelineDone { idx, res, done, total }).is_err() {
+                        break;
+                    }
+                }
+                if aw_w.fetch_sub(1, Ordering::SeqCst) == 1 {
+                    let _ = tx_w.send(BgLoadMsg::AllDone);
+                }
+            });
+        }
+    }
+
+    /// Lock-free pipeline compile for pre-verified built-in WGSL shaders (avoids cross-thread
+    /// error-scope serialization in wgpu-core during parallel warming).
+    fn compile_world_pipeline_fast(
+        device: &wgpu::Device,
+        layout: &wgpu::PipelineLayout,
+        hdr_format: wgpu::TextureFormat,
+        id: &str,
+        body: &str,
+    ) -> Result<wgpu::RenderPipeline, String> {
+        let src = format!("{COMMON_WGSL}\n{body}");
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(id),
+            source: wgpu::ShaderSource::Wgsl(src.into()),
         });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(id),
+            layout: Some(layout),
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_fullscreen"), buffers: &[], compilation_options: Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState { format: hdr_format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        Ok(pipeline)
     }
 
     pub fn recompile_world(&mut self, world_idx: usize, body: &str) -> Result<(), String> {

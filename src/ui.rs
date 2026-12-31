@@ -28,6 +28,7 @@ pub struct UiActions {
     pub compile_shader: Option<String>,
     pub reset_camera: bool,
     pub reset_res: bool,
+    pub focus_part: bool,
     pub set_fov: Option<f32>,
     pub settings_dirty: bool,
     pub audio_dirty: bool,
@@ -59,6 +60,7 @@ impl Default for UiActions {
             compile_shader: None,
             reset_camera: false,
             reset_res: false,
+            focus_part: false,
             set_fov: None,
             settings_dirty: false,
             audio_dirty: false,
@@ -293,19 +295,20 @@ pub fn draw_loading_screen(ctx: &egui::Context, state: &mut AppState, status: &s
         });
 }
 
-fn draw_compiling_overlay(ctx: &egui::Context, world_name: &str, elapsed: f32) {
+fn draw_compiling_overlay(ctx: &egui::Context, world_name: &str, done: usize, total: usize, elapsed: f32) {
+    let rect = ctx.content_rect();
     egui::Area::new(egui::Id::unique("hz_compile_overlay"))
-        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+        .fixed_pos(rect.center() - Vec2::new(145.0, 68.0))
         .order(egui::Order::Middle)
         .show(ctx, |ui| {
             sheet_frame().inner_margin(18.0).show(ui, |ui| {
-                ui.set_width(250.0);
+                ui.set_width(254.0);
                 ui.vertical_centered(|ui| {
                     let (sr, _) = ui.allocate_exact_size(Vec2::new(60.0, 60.0), egui::Sense::hover());
                     draw_orbital_spinner(ui.painter(), sr.center(), 26.0, elapsed);
                     ui.add_space(8.0);
                     ui.label(RichText::new(format!("PREPARING  {world_name}")).font(bold_font(9.8)).color(TEXT_PRIMARY));
-                    ui.label(RichText::new("Compiling WGSL shader in background...").size(8.8).color(TEXT_MUTED));
+                    ui.label(RichText::new(format!("Warming shaders  {done}/{total}  ·  fast lane active")).size(8.4).color(TEXT_MUTED));
                 });
             });
         });
@@ -775,7 +778,7 @@ fn draw_settings_screen(
                             4 => {
                                 section_hdr(ui, "RUNTIME DIAGNOSTICS");
                                 ui.label(RichText::new(format!(
-                                    "Version:     HORIZON // ZERO v3.0.0\nBackend:     {} (configured: {})\nGPU Profile: {}\nGPU Adapter: {}\nExhibits:    {} / {} compiled\nMeshes:      {} loaded\nVRAM Maps:   {:.1} MB (4K mipmapped)\nResolution:  {}×{} ({:.0}%)",
+                                    "Version:     HORIZON // ZERO v3.0.1\nBackend:     {} (configured: {})\nGPU Profile: {}\nGPU Adapter: {}\nExhibits:    {} / {} compiled\nMeshes:      {} loaded\nVRAM Maps:   {:.1} MB (4K mipmapped)\nResolution:  {}×{} ({:.0}%)",
                                     info.backend,
                                     state.settings.graphics_backend.to_uppercase(),
                                     info.gpu_profile,
@@ -974,9 +977,49 @@ pub fn draw_overlays(
         }
     }
 
-    // 0. Live 3D Targeting Reticles & Hover Label (Solar System)
+    // 0. Live 3D Targeting Reticles & Hover Label (Solar System + ALL .hzmesh / Hero COSMOS Exhibits!)
     if !state.home_open && !state.current_world_ready {
-        draw_compiling_overlay(ctx, world.name, state.sim_time);
+        draw_compiling_overlay(ctx, world.name, state.shaders_done, state.shaders_total, state.sim_time);
+    }
+    if !state.home_open && state.current_world_ready && world.id != "solar_system" {
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::unique("part_reticles")));
+        if let Some(ref ip) = state.inspected_part {
+            let (sx, sy, _, vis) = cam.project(ip.world_pos[0], ip.world_pos[1], ip.world_pos[2], rect.width(), rect.height());
+            if vis {
+                let pos = Pos2::new(rect.left() + sx, rect.top() + sy);
+                let pc = accent_color(ip.accent);
+                let pad = 16.0;
+                let arm = 6.5;
+                let st = Stroke::new(1.5, pc.gamma_multiply(0.92));
+                painter.circle_filled(pos, 3.0, pc);
+                painter.circle_stroke(pos, 6.0, Stroke::new(1.0, pc.gamma_multiply(0.55)));
+                for (dx, dy) in [(-1.0_f32, -1.0_f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                    let cx = pos.x + dx * pad;
+                    let cy = pos.y + dy * pad;
+                    painter.line_segment([Pos2::new(cx, cy), Pos2::new(cx - dx * arm, cy)], st);
+                    painter.line_segment([Pos2::new(cx, cy), Pos2::new(cx, cy - dy * arm)], st);
+                }
+                painter.text(Pos2::new(pos.x, pos.y - pad - 6.0), Align2::CENTER_BOTTOM, &ip.name, bold_font(8.2), pc);
+            }
+        }
+        if let Some(ref hp) = state.hovered_part {
+            let same_locked = state.inspected_part.as_ref().map(|ip| ip.part_id == hp.part_id).unwrap_or(false);
+            if !same_locked {
+                let (sx, sy, _, vis) = cam.project(hp.world_pos[0], hp.world_pos[1], hp.world_pos[2], rect.width(), rect.height());
+                if vis {
+                    let pos = Pos2::new(rect.left() + sx, rect.top() + sy);
+                    let hc = accent_color(hp.accent);
+                    painter.circle_filled(pos, 2.8, hc);
+                    painter.circle_stroke(pos, 8.5, Stroke::new(1.1, hc.gamma_multiply(0.8)));
+                    let lbl_pos = Pos2::new(pos.x + 14.0, pos.y);
+                    let galley = painter.layout_no_wrap(hp.name.clone(), bold_font(8.4), TEXT_PRIMARY);
+                    let bg = Rect::from_min_size(Pos2::new(lbl_pos.x - 6.0, lbl_pos.y - galley.size().y * 0.5 - 3.0), galley.size() + Vec2::new(12.0, 6.0));
+                    painter.rect_filled(bg, 6.0, SURFACE_SHEET);
+                    painter.rect_stroke(bg, 6.0, Stroke::new(0.8, hc.gamma_multiply(0.5)), egui::StrokeKind::Inside);
+                    painter.galley(Pos2::new(lbl_pos.x, lbl_pos.y - galley.size().y * 0.5), galley, TEXT_PRIMARY);
+                }
+            }
+        }
     }
     if !state.home_open && state.current_world_ready && world.id == "solar_system" {
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::unique("solar_reticles")));
@@ -1805,6 +1848,52 @@ pub fn draw_overlays(
                     });
             }
         }
+    } else if let Some(ip) = state.inspected_part.clone() {
+        let pc = accent_color(ip.accent);
+        egui::Area::new(egui::Id::unique("hz_part_inspector_v3"))
+            .anchor(insp_anchor, insp_offset)
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                sheet_frame().inner_margin(12.0).show(ui, |ui| {
+                    ui.set_width(276.0);
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 1.5;
+                            ui.add(egui::Label::new(RichText::new(&ip.name).font(bold_font(11.6)).color(pc)).wrap());
+                            ui.label(RichText::new(format!("{}  ·  {}", ip.category, world.name)).size(7.8).color(TEXT_MUTED));
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+                            if ui.add(egui::Button::new(RichText::new("×").color(TEXT_MUTED)).fill(Color32::TRANSPARENT).stroke(Stroke::NONE)).clicked() {
+                                state.inspected_part = None;
+                            }
+                        });
+                    });
+                    if !ip.specs.is_empty() {
+                        ui.add_space(5.0);
+                        egui::Grid::new("part_grid_v3").num_columns(2).spacing([10.0, 2.5]).show(ui, |ui| {
+                            for (k, v) in &ip.specs {
+                                ui.label(RichText::new(*k).font(bold_font(7.4)).color(TEXT_MUTED));
+                                ui.label(RichText::new(v).font(FontId::monospace(8.4)).color(TEXT_PRIMARY));
+                                ui.end_row();
+                            }
+                        });
+                    }
+                    ui.add_space(5.0);
+                    ui.add(egui::Label::new(RichText::new(ip.summary).size(9.0).color(TEXT_SECONDARY)).wrap());
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if quiet_chip(ui, "Zoom To Part", false, pc).clicked() {
+                            act.focus_part = true;
+                        }
+                        if quiet_chip(ui, "Full Dossier", false, acc).clicked() {
+                            close_right_sheets(state); state.panel_open = true; state.panel_tab = PanelTab::Science;
+                        }
+                        if quiet_chip(ui, "Reset View", false, acc).clicked() {
+                            act.reset_camera = true;
+                        }
+                    });
+                });
+            });
     } else if state.inspect_world_card {
         egui::Area::new(egui::Id::unique("hz_world_inspector_v3"))
             .anchor(insp_anchor, insp_offset)
