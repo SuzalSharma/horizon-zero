@@ -16,9 +16,9 @@ BEGIN
             VALUE "CompanyName", "SuzalSharma"
             VALUE "FileDescription", "HORIZON // ZERO v3 - Cosmic & Science Observatory"
             VALUE "FileVersion", "3.0.1.0"
-            VALUE "InternalName", "horizon-zero"
+            VALUE "InternalName", "horizon-zero-v3"
             VALUE "LegalCopyright", "Copyright (c) 2026 SuzalSharma"
-            VALUE "OriginalFilename", "horizon-zero-v2.exe"
+            VALUE "OriginalFilename", "horizon-zero-v3.exe"
             VALUE "ProductName", "HORIZON // ZERO v3"
             VALUE "ProductVersion", "3.0.1"
         END

@@ -33,7 +33,12 @@
 - **Parallel Fast-Lane Shader Compiler & `2.5×` Faster Compile (`132.9s` → `53.2s`):**
   - Collapsed **52 inlined moon/planet shader copies down to 2** inside `shaders/scenes/scene_solar_system.wgsl` (zero visual loss — Earth verified bit-for-bit).
   - Dedicated background lane for `solar_system` + up to **4 parallel worker threads** prioritized with Home Screen showcase worlds first (`B-DNA`, `JWST`, `Caffeine`, `GFP`, `HHB`, `Endurance`, `Gargantua` all compile in `< 1.5s` each) + shared `bg_shader_idx` pipeline deduplication.
-- **Refreshed `v3.0.1` Showcase Gallery:** All **34** 1280×720 DX12 renders in `captures/v3/` regenerated and verified cleanly.
+- **Renamed Package, Binary & Config to `horizon-zero-v3`:** Updated `Cargo.toml`, PE `VERSIONINFO` (`OriginalFilename = horizon-zero-v3.exe`, `InternalName = horizon-zero-v3`, `3.0.1.0`), portable zips, Inno Setup installers (with `[InstallDelete]` cleanup for old `horizon-zero-v2.exe` on in-place upgrade), and settings storage (`horizon_zero_v3_settings.json` with automatic fallback read from `horizon_zero_v2_settings.json`).
+- **Redesigned `04 · EUROPA ABYSS` Bioluminescent Medusae (`shaders/scenes/scene_europa.wgsl`):** Five staggered-depth translucent jellyfish with scalloped 16-lobe pulsing bells, glowing radial canals, 4-leaf horseshoe clover gonads inside the clear bell cavity, 4 ruffled lacy oral arms, and up to 12 smooth 9-segment undulating gossamer tentacles, set beneath sculpted glacial ice keels, sunlit diagonal crevasse shafts, relief-shaded seafloor, and marine snow bokeh.
+- **Redesigned `20 · PRISM MONOLITH` Optics Bench (`shaders/scenes/scene_glass_refract.wgsl`):** True 2-bounce analytic crystal SF11 flint-glass refraction + Total Internal Reflection (showing bent M6 breadboard holes & darkroom optics straight through the glass), exact Snell's-law beam path (finned He-Ne collimator w/ brass focus ring & amber LED → centered iris aperture → Fresnel ghost reflection → internal fan → 16-band Cauchy rainbow fan landing on an angled matte ceramic spectrometer target screen w/ scale ticks & breadboard caustics), plus a vernier rotary goniometer stage w/ degree ticks, socket-head bolts & micrometer.
+- **Redesigned `21 · TERRA EXODUS` Alien Super-Earth (`shaders/scenes/scene_cyber_planet.wgsl`):** Replaced the reused Earth textures with a **100% procedural** Kepler-442b-inspired exoplanet — 6-octave rotated tectonic continents, 5-octave mountain ridges, abyssal sapphire→turquoise coastal shelves, emerald-teal & terracotta-copper biosphere, crisp swirling clouds with `sunLocal`-aligned shadows, night-side bioluminescent teal/amber coastal sparks & volcanic rifts, curtain-ray polar aurora, sweeping translucent icy ring with two resonance gaps & soft penumbra shadow, plus two framed alien moons.
+- **`24 · CYCLES CORE` Enclosed Studio Camera Bounds (`src/camera.rs`, `src/main.rs`):** Added interior ray-clamping (`≥ 0.28` wall clearance inside the Cornell studio box) for `t_dist`, `dist`, `t_target`, and `pos` so zooming or orbiting can no longer pop outside the room walls.
+- **Refreshed `v3.0.1` Showcase Gallery:** **37** 1280×720 DX12 renders in `captures/v3/` (including the redesigned `04_europa.png`, `20_prism.png`, and `21_terra.png`).
 
 ### Included from v3.0.0
 - Instant 60 FPS animated Splash Screen + async loader (`~3.0s` to live Home Screen, zero `(Not Responding)`)
@@ -117,9 +122,17 @@
 | :---: | :---: |
 | ![ATP](captures/v3/30_atp.png) | ![Caffeine](captures/v3/32_caffeine.png) |
 
-| Dopamine · CID `681` | Jupiter Close-Up |
+| Dopamine · CID `681` | Terra Exodus (Procedural Alien Super-Earth) |
 | :---: | :---: |
-| ![Dopamine](captures/v3/33_dopamine.png) | ![Jupiter](captures/v3/34_solar_jupiter.png) |
+| ![Dopamine](captures/v3/33_dopamine.png) | ![Terra Exodus](captures/v3/21_terra.png) |
+
+| Jupiter Close-Up | Prism Monolith (SF11 Optics & Snell Dispersion) |
+| :---: | :---: |
+| ![Jupiter](captures/v3/34_solar_jupiter.png) | ![Prism Monolith](captures/v3/20_prism.png) |
+
+| Europa Abyss (Bioluminescent Medusae) | |
+| :---: | :---: |
+| ![Europa Abyss](captures/v3/04_europa.png) | |
 
 ---
 
@@ -130,7 +143,7 @@ Download from [**Releases → `v3.0.1`**](https://github.com/SuzalSharma/horizon
 - **Windows Installer (recommended — per-user, no admin required, Desktop & Start Menu shortcuts, uninstaller):**
   - `HORIZON-ZERO-v3.0.1-windows-x64-setup.exe` (Intel/AMD 64-bit)
   - `HORIZON-ZERO-v3.0.1-windows-arm64-setup.exe` (Windows on ARM)
-- **Portable Zip (extract anywhere and run `horizon-zero-v2.exe`):**
+- **Portable Zip (extract anywhere and run `horizon-zero-v3.exe`):**
   - `horizon-zero-v3.0.1-windows-x64.zip`
   - `horizon-zero-v3.0.1-windows-arm64.zip`
 
@@ -155,8 +168,8 @@ cargo build --release --target x86_64-pc-windows-gnullvm # Cross-compile x64 fro
 Build the Inno Setup 6 installers:
 
 ```powershell
-ISCC.exe /DArch=arm64 /DAppVersion=3.0.1 /DExePath=..\bin\horizon-zero-v2.exe installer\horizon-zero-v3.iss
-ISCC.exe /DArch=x64   /DAppVersion=3.0.1 /DExePath=..\dist\horizon-zero-v2-x64.exe installer\horizon-zero-v3.iss
+ISCC.exe /DArch=arm64 /DAppVersion=3.0.1 /DExePath=..\bin\horizon-zero-v3.exe installer\horizon-zero-v3.iss
+ISCC.exe /DArch=x64   /DAppVersion=3.0.1 /DExePath=..\dist\horizon-zero-v3-x64.exe installer\horizon-zero-v3.iss
 ```
 
 ---

@@ -68,12 +68,20 @@ impl AppSettings {
     fn path() -> PathBuf {
         let mut p = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
         p.pop();
+        p.push("horizon_zero_v3_settings.json");
+        p
+    }
+
+    fn legacy_path() -> PathBuf {
+        let mut p = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
+        p.pop();
         p.push("horizon_zero_v2_settings.json");
         p
     }
 
     pub fn load() -> Self {
         std::fs::read_to_string(Self::path())
+            .or_else(|_| std::fs::read_to_string(Self::legacy_path()))
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default()

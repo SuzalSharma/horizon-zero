@@ -111,6 +111,44 @@ impl Camera {
         self.manual_override_timer = 15.0;
     }
 
+    /// Exact maximum orbit distance along `(yaw, pitch)` before leaving an enclosed interior room.
+    pub fn max_dist_for_world(&self, world_id: &str, target: [f32; 3], yaw: f32, pitch: f32) -> f32 {
+        if world_id != "cycles" {
+            return 10000.0;
+        }
+        // Enclosed Cornell studio in `scene_cycles_pt.wgsl`:
+        // x in [-3.4, 3.4], y in [-2.0, 3.2], z in [-3.6, 6.6] (keep >=0.28 wall clearance).
+        let bmin = [-3.12_f32, -1.72, -3.32];
+        let bmax = [3.12_f32, 2.92, 6.28];
+        let cp = pitch.cos();
+        let dir = [cp * yaw.sin(), pitch.sin(), cp * yaw.cos()];
+        let mut t_max = 10000.0_f32;
+        for i in 0..3 {
+            if dir[i] > 1e-5 {
+                t_max = t_max.min((bmax[i] - target[i]) / dir[i]);
+            } else if dir[i] < -1e-5 {
+                t_max = t_max.min((bmin[i] - target[i]) / dir[i]);
+            }
+        }
+        t_max.max(1.0)
+    }
+
+    pub fn apply_room_bounds(&mut self, world_id: &str) {
+        if world_id != "cycles" {
+            return;
+        }
+        let tmin = [-2.35_f32, -1.45, -2.55];
+        let tmax = [2.35_f32, 2.15, 2.20];
+        for i in 0..3 {
+            self.t_target[i] = self.t_target[i].clamp(tmin[i], tmax[i]);
+            self.target[i] = self.target[i].clamp(tmin[i], tmax[i]);
+        }
+        let max_t = self.max_dist_for_world(world_id, self.t_target, self.t_yaw, self.t_pitch);
+        self.t_dist = self.t_dist.clamp(1.0, max_t);
+        let max_c = self.max_dist_for_world(world_id, self.target, self.yaw, self.pitch);
+        self.dist = self.dist.clamp(1.0, max_c);
+    }
+
     pub fn zoom_at_cursor(&mut self, delta_y: f32, cx: f32, cy: f32, view_w: f32, view_h: f32, shift_target: bool, sensitivity: f32) {
         let old_d = self.t_dist.max(0.005);
         let factor = (delta_y * 0.16 * sensitivity.clamp(0.25, 3.0)).clamp(-0.68, 0.68).exp();
@@ -271,6 +309,7 @@ impl Camera {
         self.t_pitch = self.t_pitch.clamp(-1.38, 1.38);
         self.t_dist = self.t_dist.clamp(0.005, 10000.0);
         self.t_fov = self.t_fov.clamp(12.0, 105.0);
+        self.apply_room_bounds(world.id);
 
         let k = 1.0 - (-cdt * 9.5).exp();
         self.dist += (self.t_dist - self.dist) * k;
@@ -280,7 +319,13 @@ impl Camera {
         for i in 0..3 {
             self.target[i] += (self.t_target[i] - self.target[i]) * k;
         }
+        self.apply_room_bounds(world.id);
         self.recompute_basis();
+        if world.id == "cycles" {
+            self.pos[0] = self.pos[0].clamp(-3.12, 3.12);
+            self.pos[1] = self.pos[1].clamp(-1.72, 2.92);
+            self.pos[2] = self.pos[2].clamp(-3.32, 6.28);
+        }
     }
 
     /// Project a 3D world point to screen pixels (x, y, depth, visible).

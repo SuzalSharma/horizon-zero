@@ -1,6 +1,6 @@
 ; HORIZON // ZERO v3 — Production Inno Setup 6 Installer Script
-; Build ARM64: ISCC.exe /DArch=arm64 /DExePath=..\bin\horizon-zero-v2.exe installer\horizon-zero-v3.iss
-; Build x64:   ISCC.exe /DArch=x64   /DExePath=..\dist\horizon-zero-v2-x64.exe installer\horizon-zero-v3.iss
+; Build ARM64: ISCC.exe /DArch=arm64 /DExePath=..\bin\horizon-zero-v3.exe installer\horizon-zero-v3.iss
+; Build x64:   ISCC.exe /DArch=x64   /DExePath=..\dist\horizon-zero-v3-x64.exe installer\horizon-zero-v3.iss
 
 #ifndef Arch
   #define Arch "arm64"
@@ -9,7 +9,7 @@
   #define AppVersion "3.0.1"
 #endif
 #ifndef ExePath
-  #define ExePath "..\bin\horizon-zero-v2.exe"
+  #define ExePath "..\bin\horizon-zero-v3.exe"
 #endif
 #ifndef OutputDirPath
   #define OutputDirPath "..\dist"
@@ -18,7 +18,7 @@
 #define AppName "HORIZON // ZERO v3"
 #define AppPublisher "SuzalSharma"
 #define AppURL "https://github.com/SuzalSharma/horizon-zero"
-#define AppExeName "horizon-zero-v2.exe"
+#define AppExeName "horizon-zero-v3.exe"
 #define AppId "{{D4B9E2A1-7F3C-4E8B-9C12-5A6B7C8D9E30}"
 
 [Setup]
@@ -64,6 +64,9 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+
+[InstallDelete]
+Type: files; Name: "{app}\horizon-zero-v2.exe"
 
 [Files]
 Source: "{#ExePath}"; DestDir: "{app}"; DestName: "{#AppExeName}"; Flags: ignoreversion

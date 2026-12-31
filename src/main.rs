@@ -794,8 +794,10 @@ impl ApplicationHandler for HorizonApp {
                     };
                     let (vw, vh) = self.gpu.as_ref().map(|g| (g.config.width as f32, g.config.height as f32)).unwrap_or((1280.0, 720.0));
                     let (cx, cy) = self.last_cursor.unwrap_or((vw * 0.5, vh * 0.5));
-                    let shift_target = self.state.solar_focus.is_none() && self.state.settings.zoom_to_cursor;
+                    let world_id = WORLDS[self.state.world_idx].id;
+                    let shift_target = self.state.solar_focus.is_none() && self.state.settings.zoom_to_cursor && world_id != "cycles";
                     self.cam.zoom_at_cursor(dy, cx, cy, vw, vh, shift_target, self.state.settings.zoom_sensitivity);
+                    self.cam.apply_room_bounds(world_id);
                 }
             }
             WindowEvent::KeyboardInput { event: ke, .. } => {
