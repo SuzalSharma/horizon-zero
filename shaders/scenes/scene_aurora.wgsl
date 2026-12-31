@@ -1,95 +1,142 @@
-// Scene 17: AURORA FJORD — Arctic Glacial Lake & Volumetric Northern Lights (WGSL)
+// Scene 17: AURORA FJORD — Photorealistic Lofoten Arctic Night Edition (WGSL)
+// Fixed framing: craggy snow-laced Lofoten peaks stay low (bottom ~22% of frame) so sweeping
+// field-aligned emerald/violet aurora borealis curtains dominate the polar night sky and mirror
+// cleanly across an obsidian wind-rippled fjord lined with warm Norwegian shoreline cabins!
 
-fn mountainH(p: vec2<f32>) -> f32 {
-    let ridge = abs(p.x) * 0.24 - 1.2;
-    let n = fbm2(p * 0.11) * 4.8 + fbm2(p * 0.28) * 1.6;
-    return max(-0.2, ridge + n * smoothstep(3.5, 16.0, abs(p.x)) * 0.92 + smoothstep(22.0, 62.0, -p.y) * n * 0.75);
+fn auRidged(p: vec2<f32>) -> f32 {
+    let n = 1.0 - abs(noise2(p) * 2.0 - 1.0);
+    return n * n;
 }
 
-fn evalAurora(ro: vec3<f32>, rd: vec3<f32>, t: f32, intensity: f32, curtainSpeed: f32) -> vec3<f32> {
-    if (rd.y < 0.015) { return vec3<f32>(0.0); }
-    var acc = vec3<f32>(0.0);
-    let cGreen = mix(vec3<f32>(0.08, 1.18, 0.56), vec3<f32>(0.18, 1.05, 0.98), fract(u_seed() * 0.37));
-    let cViolet = mix(vec3<f32>(0.78, 0.18, 1.12), vec3<f32>(1.12, 0.28, 0.62), fract(u_seed() * 0.61));
-    for (var i = 0; i < 14; i++) {
-        let fi = f32(i) / 13.0;
-        let planeH = mix(3.2, 11.5, fi);
-        let s = planeH / max(rd.y, 0.04);
-        if (s > 95.0) { continue; }
-        let p = ro + rd * s;
-        let wave1 = sin(p.x * 0.14 + t * 0.35 * curtainSpeed + fi * 0.55) * 3.8 + sin(p.z * 0.08 - t * 0.22 * curtainSpeed) * 2.4;
-        let ribbonDist1 = abs(p.z + 24.0 - wave1);
-        let ribbonDist2 = abs(p.z + 42.0 + sin(p.x * 0.11 - t * 0.28 * curtainSpeed) * 6.5);
-        let ray = 0.45 + 0.55 * noise2(vec2<f32>(p.x * 0.52 + t * 0.18 * curtainSpeed, fi * 1.6));
-        let d1 = exp(-ribbonDist1 * 0.38) * ray;
-        let d2 = exp(-ribbonDist2 * 0.32) * (0.55 + 0.45 * noise2(vec2<f32>(p.x * 0.4 - t * 0.15, fi * 2.2)));
-        let c = mix(cGreen, cViolet, smoothstep(0.18, 0.88, fi));
-        let vFade = smoothstep(0.0, 0.18, fi) * smoothstep(1.0, 0.32, fi);
-        acc += c * (d1 + d2 * 0.72) * vFade * smoothstep(0.015, 0.18, rd.y) * exp(-s * 0.012) * 0.19 * intensity;
+fn auPeakH(x: f32, seedOff: f32, rugged: f32) -> f32 {
+    let r1 = auRidged(vec2<f32>(x * 1.15 + seedOff, seedOff * 0.5));
+    let r2 = auRidged(vec2<f32>(x * 2.65 - seedOff * 0.3, 2.7 + seedOff));
+    let r3 = auRidged(vec2<f32>(x * 5.80 + 1.4, 5.1));
+    // Natural low fjord amphitheater: tall jagged horns left & right, wide central channel open to the aurora!
+    let hLx = (x + 0.72) * 1.95;
+    let hRx = (x - 0.76) * 1.85;
+    let hornL = exp(-(hLx * hLx)) * 0.145;
+    let hornR = exp(-(hRx * hRx)) * 0.132;
+    let midLow = 0.024 + 0.028 * smoothstep(0.18, 0.95, abs(x));
+    let peaks = r1 * 0.52 + r2 * 0.30 + r3 * 0.18;
+    return (midLow + (hornL + hornR) * (0.42 + 0.95 * peaks)) * rugged;
+}
+
+// Physically inspired altitude-colored aurora borealis ribbons with crisp geomagnetic ray striations!
+fn auEvalAurora(rd: vec3<f32>, t: f32, speed: f32, power: f32) -> vec3<f32> {
+    if (rd.y < 0.025) { return vec3<f32>(0.0); }
+    var sum = vec3<f32>(0.0);
+    let q = u_quality();
+    let layers = select(select(16, 12, q == 2), 9, q <= 1);
+    for (var i = 0; i < 16; i++) {
+        if (i >= layers) { break; }
+        let alt = f32(i) / max(f32(layers - 1), 1.0);
+        // Project ray onto curved upper-atmosphere altitude shell (100 km -> 280 km)
+        let shellY = 0.52 + alt * 0.78;
+        let p = rd.xz * (shellY / max(rd.y + 0.11, 0.11));
+
+        let flow = fbm2(p * 0.38 + vec2<f32>(t * 0.028 * speed, -t * 0.018 * speed));
+        let warp = fbm2(p * 0.72 + vec2<f32>(flow * 1.8 - t * 0.016 * speed, flow * 0.9));
+
+        // Two distinct sinuous ribbons with crisp starry sky visible BETWEEN them!
+        let py = abs(p.y);
+        let c1 = py - 1.38 - sin(p.x * 0.56 + flow * 2.5 + t * 0.08 * speed) * 0.55 - (warp - 0.5) * 0.52;
+        let c2 = py - 2.65 + cos(p.x * 0.48 - flow * 2.2 - t * 0.06 * speed) * 0.58 + (warp - 0.5) * 0.48;
+        let rib1 = exp(-(c1 * c1) * 11.5);
+        let rib2 = exp(-(c2 * c2) * 10.5) * 0.65;
+
+        // Sharp vertical magnetic field-aligned curtain rays (the signature photograph look!)
+        let rayCoord = p.x * 6.8 + warp * 4.2 + sin(py * 1.4 + t * 0.06 * speed) * 0.6;
+        let rayNoise = noise2(vec2<f32>(rayCoord * 2.8, t * 0.14 * speed + alt * 0.25));
+        let rayFine = noise2(vec2<f32>(rayCoord * 8.4, t * 0.18 * speed));
+        let rays = 0.28 + 0.72 * pow(max(rayNoise * 0.62 + rayFine * 0.38, 0.0), 1.85);
+
+        // Authentic O(¹S) 557.7nm bright green base -> cyan -> N₂⁺/O(¹D) 630nm violet-crimson top!
+        let sharpBottom = smoothstep(0.0, 0.10, alt);
+        let altFade = sharpBottom * exp(-alt * 2.35);
+        let colLow = vec3<f32>(0.06, 1.32, 0.52);
+        let colMid = vec3<f32>(0.08, 0.80, 0.88);
+        let colTop = vec3<f32>(0.78, 0.18, 0.96);
+        let bandCol = mix(mix(colLow, colMid, smoothstep(0.08, 0.48, alt)), colTop, smoothstep(0.42, 0.88, alt));
+
+        sum += bandCol * (rib1 + rib2) * rays * altFade * (1.85 / f32(layers));
     }
-    return acc;
+    return sum * smoothstep(0.03, 0.16, rd.y) * smoothstep(0.96, 0.45, rd.y) * power;
 }
 
-fn polarSky(ro: vec3<f32>, rd: vec3<f32>, t: f32, intensity: f32, speed: f32) -> vec3<f32> {
-    let d = normalize(rd + vec3<f32>(1e-6));
-    var col = mix(vec3<f32>(0.018, 0.042, 0.068), vec3<f32>(0.006, 0.012, 0.032), pow(max(d.y, 0.0), 0.55));
-    col += deepSpaceSky(d, u_seed() + 0.73) * smoothstep(0.04, 0.45, d.y) * 0.65;
-    col += evalAurora(ro, d, t, intensity, speed);
+fn auSkyAndPeaks(rd: vec3<f32>, t: f32, speed: f32, power: f32, isRefl: bool) -> vec3<f32> {
+    let skyBase = mix(vec3<f32>(0.012, 0.028, 0.048), vec3<f32>(0.002, 0.005, 0.014), smoothstep(0.0, 0.62, max(rd.y, 0.0)));
+    var col = skyBase + deepSpaceSky(rd, u_seed() + 0.89) * select(0.45, 0.82, !isRefl);
+
+    let aur = auEvalAurora(rd, t, speed, power);
+    col += aur;
+
+    // Distant hazy blue-slate alpine range framing the open fjord gap
+    let hBack = auPeakH(rd.x * 1.15 + 0.14, 3.7, 0.72);
+    if (rd.y < hBack && rd.y >= -0.02) {
+        let cragB = fbm2(vec2<f32>(rd.x * 16.0, rd.y * 28.0));
+        let snowB = smoothstep(0.46, 0.84, cragB * 0.55 + (rd.y / max(hBack, 0.04)) * 0.52);
+        let rockB = vec3<f32>(0.007, 0.012, 0.022);
+        let iceB = vec3<f32>(0.038, 0.072, 0.088);
+        col = mix(rockB, iceB, snowB * 0.68);
+    }
+
+    // Foreground sharp obsidian Lofoten horns with delicate snow ridges & glowing cabin dots
+    let hFront = auPeakH(rd.x * 1.08 - 0.05, 11.2, 1.05);
+    if (rd.y < hFront && rd.y >= -0.02) {
+        let crag = auRidged(vec2<f32>(rd.x * 26.0, rd.y * 34.0));
+        let gully = fbm2(vec2<f32>(rd.x * 14.0 + crag * 0.45, rd.y * 22.0));
+        let snowM = smoothstep(0.56, 0.84, gully * 0.62 + (rd.y / max(hFront, 0.04)) * 0.44);
+        let rim = exp(-max(hFront - rd.y, 0.0) * 110.0);
+
+        let darkBasalt = vec3<f32>(0.003, 0.005, 0.009) * (0.65 + 0.55 * crag);
+        let moonSnow = vec3<f32>(0.038, 0.076, 0.088) + vec3<f32>(0.018, 0.062, 0.042) * clamp(power, 0.4, 1.4);
+        col = mix(darkBasalt, moonSnow, snowM * 0.58) + vec3<f32>(0.08, 0.44, 0.28) * rim * 0.16 * power;
+
+        // Warm golden Rorbu cabin windows twinkling softly right along the dark fjord shoreline
+        if (rd.y < 0.014 && rd.y > 0.001 && abs(rd.x) > 0.24) {
+            let cx = floor(rd.x * 52.0);
+            let cr = hash12(vec2<f32>(cx, 7.1));
+            if (cr > 0.82) {
+                let lx = fract(rd.x * 52.0) - 0.5;
+                let ly = (rd.y - 0.0065) * 180.0;
+                col += vec3<f32>(1.85, 0.96, 0.34) * exp(-(lx * lx * 95.0 + ly * ly * 2.5)) * 1.15;
+            }
+        }
+    }
     return col;
 }
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let ndc = in.uv * 2.0 - 1.0;
-    let t = u_worldTime();
-    let intensity = mix(0.55, 1.65, u_paramA());
-    let speed = mix(0.35, 1.6, u_paramB());
-    let ripple = mix(0.0, 0.028, u_paramC());
-
-    let ro = vec3<f32>(u_camPos().x * 0.32, max(1.45 + u_camPos().y * 0.25, 0.65), 2.5 + u_camPos().z * 0.25);
     let rd = getCameraRay(ndc);
-    var col = polarSky(ro, rd, t, intensity, speed);
+    let ro = u_camPos();
+    let t = u_worldTime();
 
-    if (rd.y < -0.002) {
-        let wt = -ro.y / rd.y;
-        let wp = ro + rd * wt;
-        let rip = (noise2(wp.xz * 1.4 + vec2<f32>(t * 0.32, -t * 0.18)) - 0.5) * ripple;
-        let rip2 = (noise2(wp.xz * 2.8 - vec2<f32>(t * 0.2, t * 0.24)) - 0.5) * ripple * 0.55;
-        let wn = normalize(vec3<f32>(rip, 1.0, rip2));
-        var reflRd = reflect(rd, wn);
-        reflRd.y = max(reflRd.y, 0.005);
-        let fres = 0.22 + 0.78 * pow(1.0 - max(dot(wn, -rd), 0.0), 3.6);
-        let refl = polarSky(wp, reflRd, t, intensity, speed);
-        var mHit = 0.0;
-        for (var i = 0; i < 16; i++) {
-            let s = 4.0 + f32(i) * 3.8;
-            let mp = wp + reflRd * s;
-            if (mp.y < mountainH(mp.xz)) { mHit = 1.0; break; }
-        }
-        col = mix(vec3<f32>(0.004, 0.012, 0.024), mix(refl, vec3<f32>(0.01, 0.022, 0.036), mHit * 0.85), fres);
-        col = mix(col, vec3<f32>(0.025, 0.068, 0.088), (1.0 - exp(-wt * 0.016)) * 0.55);
+    let power = mix(0.75, 1.55, u_paramA());
+    let speed = mix(0.35, 1.65, u_paramB());
+    let rippleAmt = mix(0.006, 0.028, u_paramC());
+
+    var col = vec3<f32>(0.0);
+    if (rd.y >= 0.0) {
+        col = auSkyAndPeaks(rd, t, speed, power, false);
     } else {
-        let steps = select(42, 28, u_quality() == 0);
-        var s = 4.0;
-        var hit = false;
-        var p = ro;
-        for (var i = 0; i < 44; i++) {
-            if (i >= steps) { break; }
-            p = ro + rd * s;
-            let h = mountainH(p.xz);
-            if (p.y < h) { hit = true; break; }
-            s += max((p.y - h) * 0.65, 0.85 + s * 0.04);
-            if (s > 78.0) { break; }
-        }
-        if (hit) {
-            let e = 0.45;
-            let h0 = mountainH(p.xz);
-            let n = normalize(vec3<f32>(h0 - mountainH(p.xz + vec2<f32>(e, 0.0)), e * 1.4, h0 - mountainH(p.xz + vec2<f32>(0.0, e))));
-            let snow = smoothstep(0.55, 0.82, n.y) * smoothstep(0.8, 3.2, p.y);
-            let rock = mix(vec3<f32>(0.022, 0.030, 0.048), vec3<f32>(0.18, 0.34, 0.32), snow * 0.72);
-            col = rock * (0.35 + max(n.y, 0.0) * 0.95) * intensity;
-            col = mix(col, vec3<f32>(0.02, 0.055, 0.075), 1.0 - exp(-s * 0.018));
-        }
+        // Obsidian arctic fjord mirror faithfully reflecting aurora curtains & snow-capped peaks!
+        let dist = clamp(-2.0 / min(rd.y, -0.012), 0.5, 120.0);
+        let wp = ro.xz + rd.xz * dist;
+        let n1 = noise2(wp * 1.15 + vec2<f32>(t * 0.22, -t * 0.14)) - 0.5;
+        let n2 = noise2(wp * 3.4 - vec2<f32>(t * 0.16, t * 0.20)) - 0.5;
+        let wn = normalize(vec3<f32>((n1 + n2 * 0.45) * rippleAmt, 1.0, (n1 * 0.7 - n2 * 0.40) * rippleAmt));
+        let rdir = reflect(rd, wn);
+        let safeR = vec3<f32>(rdir.x, abs(rdir.y), rdir.z);
+        let refl = auSkyAndPeaks(safeR, t, speed, power, true);
+        let fres = pow(max(1.0 - max(dot(wn, -rd), 0.0), 0.0), 3.0);
+        let deep = vec3<f32>(0.002, 0.007, 0.014);
+        col = mix(deep, refl * 0.84, 0.34 + 0.62 * fres);
+        // Subtle shoreline mist right on the horizon seam
+        col = mix(col, vec3<f32>(0.012, 0.036, 0.048), exp(rd.y * 34.0) * 0.36);
     }
+
     return vec4<f32>(safeColor(col), 1.0);
 }

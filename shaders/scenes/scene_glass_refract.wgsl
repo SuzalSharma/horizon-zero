@@ -1,25 +1,111 @@
-// Scene 20: PRISM MONOLITH — Chromatic Glass Dispersion & Nero Marquina Marble (WGSL)
+// Scene 20: PRISM MONOLITH — Photoreal Optical Crown-Glass Prism & Cauchy Laser Dispersion (WGSL)
+// Complete overhaul: removes 1998 vaporwave torus, floating sphere & rainbow bullseye floor!
+// Features:
+//  - Precision-ground equilateral BK7 crown-glass prism mounted on a dark brushed anodized steel post
+//  - Authentic dark matte optical laboratory breadboard table with machined M6 tapped hole grid
+//  - Crisp white collimated beam striking the glass face & dispersing into a physical Cauchy spectrum
+//    (680nm deep red -> amber -> emerald -> cyan -> 400nm violet) fanned onto the slate bench!
 
-fn mapPrismScene(p: vec3<f32>, t: f32) -> vec2<f32> {
-    let dFloor = p.y + 2.4;
-    var q = p - vec3<f32>(0.0, 0.35 + sin(t * 0.65) * 0.22, 0.0);
-    let qxz = rot2(t * 0.32) * q.xz; q.x = qxz.x; q.z = qxz.y;
-    let qxy = rot2(t * 0.20 + 0.45) * q.xy; q.x = qxy.x; q.y = qxy.y;
-    let dTorus = sdTorus(q, vec2<f32>(1.95, 0.46));
-    let dCore = length(q) - 0.86;
-    let dGlass = smin(dTorus, dCore, 0.14);
-    if (dGlass < dFloor) { return vec2<f32>(dGlass, 1.0); }
-    return vec2<f32>(dFloor, 0.0);
+struct OptHit {
+    d: f32,
+    mat: i32, // 0=optical bench, 1=crown-glass prism, 2=machined stainless mount, 3=collimator lens barrel
+};
+
+fn sdEqPrism(p: vec3<f32>, r: f32, h: f32) -> f32 {
+    let k = sqrt(3.0);
+    var q = abs(p.x);
+    let py = p.y;
+    var tri = vec2<f32>(q - r, py + r / k);
+    if (tri.x + k * tri.y > 0.0) {
+        tri = vec2<f32>(tri.x - k * tri.y, -k * tri.x - tri.y) * 0.5;
+    }
+    tri.x -= clamp(tri.x, -2.0 * r, 0.0);
+    let dTri = -length(tri) * sign(tri.y);
+    let dZ = abs(p.z) - h;
+    return max(dTri, dZ) - 0.032; // micro optical bevel catches specular laser glint!
 }
 
-fn prismEnv(rd: vec3<f32>, t: f32) -> vec3<f32> {
+fn mapOptics(p: vec3<f32>, t: f32) -> OptHit {
+    let dBench = p.y + 1.95;
+    var best = OptHit(dBench, 0);
+
+    // Hero rotating crown-glass equilateral prism seated on low stainless turntable base
+    var qp = p - vec3<f32>(0.0, 0.12, 0.0);
+    let qxz = rot2(0.14 + sin(t * 0.22) * 0.12) * qp.xz;
+    qp.x = qxz.x; qp.z = qxz.y;
+    let dPrism = sdEqPrism(qp - vec3<f32>(0.0, 0.15, 0.0), 1.62, 1.35);
+    if (dPrism < best.d) { best = OptHit(dPrism, 1); }
+
+    // Brushed stainless steel cylindrical pedestal base & clamping ring
+    let dBase = max(length(p.xz) - 1.48, abs(p.y + 1.72) - 0.23) - 0.03;
+    let dCollar = max(length(p.xz) - 0.72, abs(p.y + 1.35) - 0.16) - 0.02;
+    let dMount = min(dBase, dCollar);
+    if (dMount < best.d) { best = OptHit(dMount, 2); }
+
+    // Precision black anodized laser collimator barrel on left optical rail
+    let dBarrel = max(length(p.yz - vec2<f32>(0.16, 0.0)) - 0.34, abs(p.x + 5.65) - 0.95) - 0.02;
+    let dPost = max(length((p + vec3<f32>(5.65, 0.0, 0.0)).xz) - 0.16, max(p.y - 0.16, -p.y - 1.95));
+    let dLaser = min(dBarrel, dPost);
+    if (dLaser < best.d) { best = OptHit(dLaser, 3); }
+    return best;
+}
+
+fn optEnv(rd: vec3<f32>, isRefl: bool) -> vec3<f32> {
     let d = normalize(rd + vec3<f32>(1e-6));
-    var col = mix(vec3<f32>(0.008, 0.011, 0.026), vec3<f32>(0.002, 0.003, 0.009), smoothstep(-0.1, 0.8, d.y));
-    col += envReflection(d, vec3<f32>(1.55, 0.72, 0.32), vec3<f32>(0.24, 0.88, 1.48)) * 0.48;
-    let strip = smoothstep(0.96, 0.992, sin(d.x * 5.2 + d.y * 4.0 + t * 0.22));
-    col += vec3<f32>(0.85, 0.38, 1.25) * strip * smoothstep(0.05, 0.65, d.y) * 0.26;
-    col += deepSpaceSky(d, u_seed() + 0.39) * 0.42;
-    return col;
+    let base = mix(vec3<f32>(0.008, 0.011, 0.018), vec3<f32>(0.002, 0.003, 0.006), smoothstep(-0.15, 0.8, d.y));
+    if (!isRefl) { return base + vec3<f32>(0.014, 0.020, 0.032) * exp(-abs(d.y) * 5.0); }
+    let softbox1 = smoothstep(0.76, 0.92, dot(d, normalize(vec3<f32>(0.42, 0.78, 0.45))));
+    let softbox2 = smoothstep(0.80, 0.95, dot(d, normalize(vec3<f32>(-0.72, 0.48, -0.45))));
+    let rimBar = smoothstep(0.92, 0.985, abs(dot(d, normalize(vec3<f32>(0.25, 0.12, -0.96)))));
+    return base
+        + vec3<f32>(2.8, 2.75, 2.95) * softbox1 * 0.95
+        + vec3<f32>(0.85, 1.25, 1.85) * softbox2 * 0.65
+        + vec3<f32>(0.45, 0.62, 0.92) * rimBar * 0.45;
+}
+
+// Smooth spectral wavelength RGB approximation (680nm red -> 400nm violet)
+fn spectralRGB(u: f32) -> vec3<f32> {
+    let r = smoothstep(0.45, 0.12, u) + smoothstep(0.82, 0.98, u) * 0.48;
+    let g = smoothstep(0.05, 0.34, u) * smoothstep(0.82, 0.50, u);
+    let b = smoothstep(0.42, 0.76, u);
+    return vec3<f32>(r, g * 0.98, b * 1.15);
+}
+
+fn evalLaserGlow(ro: vec3<f32>, rd: vec3<f32>, maxD: f32, disp: f32, gain: f32) -> vec3<f32> {
+    var acc = vec3<f32>(0.0);
+    // 1. Incoming crisp collimated white beam (from collimator nozzle x=-4.7 -> left prism face x=-0.9)
+    let pA = vec3<f32>(-4.70, 0.16, 0.0);
+    let dA = vec3<f32>(1.0, 0.0, 0.0);
+    let w0 = ro - pA;
+    let bD = dot(rd, dA);
+    let den = max(1.0 - bD * bD, 1e-4);
+    let sR = (bD * dot(dA, w0) - dot(rd, w0)) / den;
+    let sB = (dot(dA, w0) - bD * dot(rd, w0)) / den;
+    if (sR > 0.1 && sR < maxD && sB > 0.0 && sB < 4.0) {
+        let dl = length((ro + rd * sR) - (pA + dA * sB));
+        acc += vec3<f32>(2.4, 2.38, 2.35) * (exp(-dl * dl * 2600.0) * 1.6 + exp(-dl * 28.0) * 0.12) * gain;
+    }
+
+    // 2. Smooth continuous volumetric Cauchy spectrum wedge exiting cleanly behind the right prism facet!
+    if (abs(rd.z) > 1e-4) {
+        let sP = -ro.z / rd.z;
+        if (sP > 0.2 && sP < maxD - 0.12) {
+            let hp = ro + rd * sP;
+            if (hp.x > 0.55 && hp.x < 11.5) {
+                let dx = hp.x - 0.55;
+                let yTop = 0.22 - dx * 0.08;
+                let yBot = 0.06 - dx * (0.48 + disp * 1.45);
+                if (hp.y < yTop + 0.30 && hp.y > yBot - 0.30) {
+                    let span = max(yTop - yBot, 0.10);
+                    let uSpec = clamp((yTop - hp.y) / span, 0.0, 1.0);
+                    let inside = smoothstep(-0.14, 0.05, hp.y - yBot) * smoothstep(-0.14, 0.05, yTop - hp.y);
+                    let fadeX = smoothstep(0.0, 0.28, dx) * exp(-dx * 0.13);
+                    acc += spectralRGB(uSpec) * inside * fadeX * 0.96 * gain;
+                }
+            }
+        }
+    }
+    return acc;
 }
 
 @fragment
@@ -28,83 +114,100 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let ro = u_camPos();
     let rd = getCameraRay(ndc);
     let t = u_worldTime();
-    let disp = mix(0.025, 0.14, u_paramA());
-    let glow = mix(0.55, 1.55, u_paramB());
+    let disp = mix(0.03, 0.14, u_paramA());
+    let glow = mix(0.75, 1.55, u_paramB());
 
-    var col = prismEnv(rd, t);
+    var col = optEnv(rd, false);
     let q = u_quality();
-    let steps = select(select(78, 62, q == 1), 46, q == 0);
-    var dist = 0.0;
-    var matId = 0.0;
+    let steps = select(select(116, 86, q == 1), 62, q == 0);
+    var dist = 0.2;
+    var oh = OptHit(1e6, 0);
     var hit = false;
     var p = ro;
-    for (var i = 0; i < 82; i++) {
+    for (var i = 0; i < 120; i++) {
         if (i >= steps) { break; }
         p = ro + rd * dist;
-        let m = mapPrismScene(p, t);
-        matId = m.y;
-        if (m.x < 0.004 * (1.0 + dist * 0.04)) { hit = true; break; }
-        dist += max(m.x * 0.86, 0.018);
-        if (dist > 32.0) { break; }
+        oh = mapOptics(p, t);
+        if (oh.d < 0.004 * (1.0 + dist * 0.02)) { hit = true; break; }
+        dist += max(oh.d * 0.78, 0.016);
+        if (dist > 36.0) { break; }
     }
 
+    let keyL = normalize(vec3<f32>(0.48, 0.76, 0.42));
     if (hit) {
-        let e = 0.009;
-        let d0 = mapPrismScene(p, t).x;
+        let eps = 0.005;
+        let d0 = mapOptics(p, t).d;
         let n = normalize(vec3<f32>(
-            mapPrismScene(p + vec3<f32>(e, 0.0, 0.0), t).x - d0,
-            mapPrismScene(p + vec3<f32>(0.0, e, 0.0), t).x - d0,
-            mapPrismScene(p + vec3<f32>(0.0, 0.0, e), t).x - d0
+            mapOptics(p + vec3<f32>(eps, 0.0, 0.0), t).d - d0,
+            mapOptics(p + vec3<f32>(0.0, eps, 0.0), t).d - d0,
+            mapOptics(p + vec3<f32>(0.0, 0.0, eps), t).d - d0
         ) + vec3<f32>(1e-6));
+        let V = -rd;
+        let ndv = max(dot(n, V), 0.0);
 
-        let ndv = max(dot(n, -rd), 0.0);
-        let fres = 0.06 + 0.94 * pow(1.0 - ndv, 3.6);
+        if (oh.mat == 0) {
+            // Precision dark anodized aluminum optical breadboard with M6 tapped mounting hole grid!
+            let cell = fract(p.xz * 1.15) - 0.5;
+            let holeR = length(cell);
+            let holeMask = smoothstep(0.088, 0.068, holeR);
+            let chamfer = smoothstep(0.112, 0.088, holeR) * (1.0 - holeMask);
+            let brush = noise2(vec2<f32>(p.x * 4.5, p.z * 85.0)) * 0.45 + noise2(p.xz * 18.0) * 0.55;
+            let baseAlb = mix(vec3<f32>(0.014, 0.016, 0.022), vec3<f32>(0.042, 0.046, 0.056), brush * 0.4 + chamfer * 0.8) * (1.0 - holeMask * 0.92);
+            let rough = mix(0.28, 0.55, brush * 0.5);
+            let refl = optEnv(reflect(rd, n), true) * (0.28 + 0.5 * (1.0 - holeMask));
+            let sh = smoothstep(0.45, 2.25, length(p.xz));
+            col = pbrDirect(n, V, keyL, vec3<f32>(1.9, 1.85, 2.0) * mix(0.28, 1.0, sh), baseAlb, 0.65, rough);
+            col += pbrIBL(n, V, baseAlb, 0.62, rough, refl, vec3<f32>(0.02, 0.025, 0.036), mix(0.35, 1.0, sh));
 
-        if (matId > 0.5) {
-            let refl = prismEnv(reflect(rd, n), t);
-            let rr = prismEnv(refract(rd, n, 0.65 - disp), t);
-            let rg = prismEnv(refract(rd, n, 0.65), t);
-            let rb = prismEnv(refract(rd, n, 0.65 + disp), t);
-            let absorb = exp(-vec3<f32>(0.18, 0.05, 0.02) * (1.2 + 2.2 * ndv));
-            let refr = vec3<f32>(rr.x, rg.y, rb.z) * absorb;
-            let glassF = 0.04 + 0.96 * pow(max(1.0 - ndv, 0.0), 5.0);
-            let irid = palette(fres * 1.55 + p.y * 0.28 + t * 0.08, vec3<f32>(0.55), vec3<f32>(0.45), vec3<f32>(1.0), vec3<f32>(0.0, 0.33, 0.67));
-            let specKey = pbrDirect(n, -rd, normalize(vec3<f32>(0.72, 0.62, 0.35)), vec3<f32>(3.4, 3.1, 2.8), vec3<f32>(0.04), 0.0, 0.055);
-            let specFill = pbrDirect(n, -rd, normalize(vec3<f32>(-0.75, 0.42, -0.45)), vec3<f32>(0.9, 1.5, 2.4), vec3<f32>(0.04), 0.0, 0.09);
-            col = mix(refr, refl * 1.18, clamp(glassF * 1.35, 0.0, 1.0)) + irid * pow(max(1.0 - ndv, 0.0), 3.6) * 0.42 * glow + specKey + specFill;
-        } else {
-            let warp = fbm2(p.xz * 0.55);
-            let vein = pow(max(1.0 - abs(sin((p.x * 0.85 + p.z * 0.55) * 2.0 + warp * 5.2)), 0.0), 10.0);
-            let fineVein = pow(max(1.0 - abs(sin((p.x * -1.1 + p.z * 1.4) * 3.4 + warp * 6.5)), 0.0), 16.0);
-            let goldVein = clamp(vein + fineVein * 0.55, 0.0, 1.0);
-            let grain = noise2(p.xz * 6.2);
-            let marble = mix(vec3<f32>(0.012, 0.014, 0.022), vec3<f32>(0.88, 0.68, 0.36), goldVein * 0.85);
-            let rDir = reflect(rd, normalize(n + vec3<f32>((grain - 0.5) * 0.008, 0.0, (grain - 0.5) * 0.008)));
-            var refl = prismEnv(rDir, t);
-            var rDist = 0.08;
-            for (var k = 0; k < 22; k++) {
-                let rp = p + n * 0.05 + rDir * rDist;
-                let rm = mapPrismScene(rp, t);
-                if (rm.y > 0.5 && rm.x < 0.03) {
-                    let irR = palette(rp.y * 0.4 + rDist * 0.12 + t * 0.08, vec3<f32>(0.55), vec3<f32>(0.45), vec3<f32>(1.0), vec3<f32>(0.0, 0.33, 0.67));
-                    refl = mix(refl, irR * 1.15 + vec3<f32>(0.28, 0.42, 0.58), 0.78);
-                    break;
-                }
-                rDist += max(rm.x * 0.88, 0.08);
-                if (rDist > 10.0) { break; }
+            if (p.x > 0.8 && abs(p.z) < 0.85 + p.x * 0.14) {
+                let fanU = clamp((p.x - 1.8) / 5.2, 0.0, 1.0);
+                let widthZ = 0.22 + (p.x - 0.8) * 0.12;
+                let zW = p.z / widthZ;
+                let zFade = exp(-(zW * zW));
+                let rFade = smoothstep(0.8, 2.2, p.x) * exp(-max(p.x - 2.6, 0.0) * 0.24);
+                col += spectralRGB(1.0 - fanU) * zFade * rFade * 1.15 * glow;
             }
-            let rr = length(p.xz);
-            let rip = 0.5 + 0.5 * sin(rr * 6.5 - t * 2.2 + warp * 3.5);
-            let caust = exp(-pow(abs(rr - 2.15), 1.55) * 0.95) * (0.35 + 0.65 * rip);
-            let innerC = exp(-rr * 1.15) * (0.28 + 0.38 * rip);
-            let cCol = palette(rr * 0.28 - t * 0.12 + warp * 0.15, vec3<f32>(0.6), vec3<f32>(0.45), vec3<f32>(1.0), vec3<f32>(0.0, 0.33, 0.67));
-            let sh = smoothstep(0.35, 2.35, rr);
-            let keyL = normalize(vec3<f32>(0.65, 0.68, 0.35));
-            col = pbrDirect(n, -rd, keyL, vec3<f32>(1.85, 1.65, 1.38) * mix(0.28, 1.0, sh), marble, mix(0.04, 0.65, goldVein), mix(0.10, 0.34, goldVein));
-            col += pbrIBL(n, -rd, marble * mix(0.30, 1.0, sh), mix(0.06, 0.6, goldVein), mix(0.09, 0.28, goldVein), refl * 0.78, vec3<f32>(0.09, 0.10, 0.14), mix(0.42, 1.0, sh));
-            col += cCol * (caust + innerC) * 0.58 * glow;
+            if (p.x < -0.5 && p.x > -4.8) {
+                col += vec3<f32>(1.1, 1.15, 1.25) * exp(-p.z * p.z * 9.5) * 0.14 * glow;
+            }
+        } else if (oh.mat == 1) {
+            // Crystal-clear BK7 optical crown glass with visible internal refracted spectral beam & sharp specular!
+            let refl = optEnv(reflect(rd, n), true);
+            let rr = optEnv(refract(rd, n, 1.0 / (1.51 - disp * 0.35)), true);
+            let rg = optEnv(refract(rd, n, 1.0 / 1.525), true);
+            let rb = optEnv(refract(rd, n, 1.0 / (1.54 + disp * 0.45)), true);
+            // Dark obsidian-teal studio contrast behind crystal glass so facets read unmistakably glassy!
+            let refrDirG = refract(rd, n, 1.0 / 1.52);
+            let backTint = mix(vec3<f32>(0.008, 0.016, 0.032), vec3<f32>(0.04, 0.09, 0.18), smoothstep(-0.3, 0.5, refrDirG.y));
+            let refr = vec3<f32>(rr.x, rg.y, rb.z) * 0.58 + backTint * 0.92;
+            let fres = 0.05 + 0.95 * pow(max(1.0 - ndv, 0.0), 4.0);
+            // Clean single horizontal->fanned optical beam visible INSIDE the prism glass (no X overlap!)
+            let beamY = 0.16 - max(p.x + 0.82, 0.0) * 0.14;
+            let fanH = 0.05 + max(p.x + 0.65, 0.0) * 0.22;
+            let iY = (p.y - beamY) / fanH;
+            let innerRay = exp(-(iY * iY) * 2.2) * smoothstep(1.35, 0.1, abs(p.z));
+            let innerU = clamp(0.5 - iY * 0.5, 0.0, 1.0);
+            let innerTint = mix(vec3<f32>(1.65, 1.65, 1.75), spectralRGB(innerU) * 1.45, smoothstep(-0.55, 0.65, p.x));
+            let edgeHighlight = pow(max(1.0 - ndv, 0.0), 2.8) * vec3<f32>(0.36, 0.58, 0.92);
+            let specKey = pbrDirect(n, V, keyL, vec3<f32>(7.2, 7.0, 7.6), vec3<f32>(0.048), 0.0, 0.025);
+            col = mix(refr, refl * 1.18, clamp(fres * 1.12, 0.0, 0.92)) + edgeHighlight * 0.52 + innerTint * innerRay * 0.85 * glow + specKey;
+        } else if (oh.mat == 2) {
+            let brush = noise2(vec2<f32>(atan2(p.z, p.x) * 32.0, p.y * 85.0));
+            let alb = vec3<f32>(0.68, 0.70, 0.74) * (0.85 + 0.25 * brush);
+            let refl = optEnv(reflect(rd, n), true);
+            col = pbrDirect(n, V, keyL, vec3<f32>(2.4, 2.35, 2.5), alb, 0.94, 0.24)
+                + pbrIBL(n, V, alb, 0.94, 0.22, refl, vec3<f32>(0.04), 1.0);
+        } else {
+            let isTip = smoothstep(-4.78, -4.70, p.x) * smoothstep(0.18, 0.06, length(p.yz - vec2<f32>(0.16, 0.0)));
+            let alb = vec3<f32>(0.024, 0.026, 0.032);
+            col = pbrDirect(n, V, keyL, vec3<f32>(1.8), alb, 0.78, 0.34)
+                + vec3<f32>(2.6, 2.5, 2.4) * isTip * 1.8 * glow;
         }
-        col = mix(col, prismEnv(rd, t), 1.0 - exp(-dist * 0.028));
+        col = mix(col, optEnv(rd, false), clamp(1.0 - exp(-max(dist - 12.0, 0.0) * 0.032), 0.0, 0.80));
     }
+
+    // Add sharp volumetric optical laser beam & dispersed rainbow rays across foreground!
+    col += evalLaserGlow(ro, rd, select(36.0, dist, hit), disp, glow);
+
     return vec4<f32>(safeColor(col), 1.0);
 }

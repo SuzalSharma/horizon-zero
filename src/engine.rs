@@ -44,6 +44,16 @@ pub const WORLD_SHADERS: &[&str] = &[
     include_str!("../shaders/scenes/scene_cycles_pt.wgsl"),
     include_str!("../shaders/scenes/scene_endurance_bg.wgsl"),
     include_str!("../shaders/scenes/scene_science_bg.wgsl"),
+    include_str!("../shaders/scenes/scene_solar_system.wgsl"),
+    include_str!("../shaders/scenes/scene_saturn.wgsl"),
+    include_str!("../shaders/scenes/scene_jupiter.wgsl"),
+    include_str!("../shaders/scenes/scene_bio_gfp.wgsl"),
+    include_str!("../shaders/scenes/scene_bio_dna.wgsl"),
+    include_str!("../shaders/scenes/scene_bio_hhb.wgsl"),
+    include_str!("../shaders/scenes/scene_chem_atp.wgsl"),
+    include_str!("../shaders/scenes/scene_chem_c60.wgsl"),
+    include_str!("../shaders/scenes/scene_chem_caffeine.wgsl"),
+    include_str!("../shaders/scenes/scene_chem_dopamine.wgsl"),
 ];
 
 pub const MESH_PBR_WGSL: &str = include_str!("../shaders/mesh_pbr.wgsl");
@@ -134,6 +144,7 @@ pub struct FrameParams<'a> {
     pub quality: u32,
     pub auto_res: bool,
     pub use_taa: bool,
+    pub fxaa: bool,
     pub show_grid: bool,
     pub show_particles: bool,
     pub exposure: f32,
@@ -173,6 +184,7 @@ impl TargetTex {
 pub struct EngineInfo {
     pub adapter_name: String,
     pub backend: String,
+    pub gpu_profile: String,
     pub is_mobile_gpu: bool,
     pub render_w: u32,
     pub render_h: u32,
@@ -183,6 +195,7 @@ pub struct EngineInfo {
     pub hdr_format: &'static str,
     pub loaded_meshes: usize,
     pub active_mesh_tris: u32,
+    pub tex_vram_mb: f32,
 }
 
 struct PostBindGroups {
@@ -202,6 +215,7 @@ pub struct HorizonEngine {
     hdr_format: wgpu::TextureFormat,
     pub adapter_name: String,
     pub backend: String,
+    pub gpu_profile: String,
     pub is_mobile_gpu: bool,
     pub is_software: bool,
 
@@ -209,6 +223,7 @@ pub struct HorizonEngine {
     scene_pl: wgpu::PipelineLayout,
     scene_ub: wgpu::Buffer,
     scene_bg: wgpu::BindGroup,
+    cosmic_tex: crate::textures::CosmicTextures,
     world_pipelines: Vec<Option<wgpu::RenderPipeline>>,
     compile_errors: Vec<(usize, String)>,
 
@@ -251,6 +266,81 @@ pub struct HorizonEngine {
     last_adapt: std::time::Instant,
 }
 
+pub enum BgLoadMsg {
+    Status(String),
+    EngineReady(Box<HorizonEngine>),
+    PipelineDone {
+        idx: usize,
+        res: Result<wgpu::RenderPipeline, String>,
+        done: usize,
+        total: usize,
+    },
+    AllDone,
+}
+
+/// Classifies Intel iGPU/Arc, AMD Radeon iGPU/dGPU, NVIDIA GeForce/RTX, Qualcomm Adreno,
+/// ARM Mali, Apple Silicon, and software rasterizers via PCI vendor ID, DeviceType, and name.
+pub fn classify_gpu(info: &wgpu::AdapterInfo) -> (&'static str, bool, bool) {
+    let lower = info.name.to_lowercase();
+    let is_sw = info.device_type == wgpu::DeviceType::Cpu
+        || lower.contains("warp")
+        || lower.contains("swiftshader")
+        || lower.contains("llvmpipe")
+        || lower.contains("microsoft basic render");
+    if is_sw {
+        return ("Software Rasterizer", true, true);
+    }
+
+    let is_discrete = info.device_type == wgpu::DeviceType::DiscreteGpu;
+    let is_integrated = info.device_type == wgpu::DeviceType::IntegratedGpu;
+
+    match info.vendor {
+        0x10DE => {
+            if is_integrated || lower.contains("tegra") {
+                ("NVIDIA Integrated", true, false)
+            } else {
+                ("NVIDIA GeForce / RTX dGPU", false, false)
+            }
+        }
+        0x1002 | 0x1022 => {
+            if is_integrated
+                || (!is_discrete && (lower.contains("graphics") || lower.contains("vega") || lower.contains("780m") || lower.contains("680m") || lower.contains("890m") || lower.contains("880m")))
+            {
+                ("AMD Radeon iGPU", true, false)
+            } else {
+                ("AMD Radeon dGPU", false, false)
+            }
+        }
+        0x8086 => {
+            if is_discrete && lower.contains("arc") {
+                ("Intel Arc dGPU", false, false)
+            } else {
+                ("Intel iGPU", true, false)
+            }
+        }
+        0x5143 | 0x4D4F_4351 => ("Qualcomm Adreno", true, false),
+        0x13B5 => ("ARM Mali", true, false),
+        0x106B => ("Apple Silicon GPU", false, false),
+        _ => {
+            if lower.contains("nvidia") || lower.contains("geforce") || lower.contains("rtx") || lower.contains("gtx") || lower.contains("quadro") {
+                if is_integrated { ("NVIDIA Integrated", true, false) } else { ("NVIDIA GeForce / RTX dGPU", false, false) }
+            } else if lower.contains("radeon") || lower.contains("amd") {
+                if is_integrated { ("AMD Radeon iGPU", true, false) } else { ("AMD Radeon dGPU", false, false) }
+            } else if lower.contains("intel") || lower.contains("iris") || lower.contains("uhd") || lower.contains("hd graphics") {
+                if is_discrete && lower.contains("arc") { ("Intel Arc dGPU", false, false) } else { ("Intel iGPU", true, false) }
+            } else if lower.contains("adreno") {
+                ("Qualcomm Adreno", true, false)
+            } else if lower.contains("mali") {
+                ("ARM Mali", true, false)
+            } else if is_discrete {
+                ("Discrete GPU", false, false)
+            } else {
+                ("Integrated GPU", true, false)
+            }
+        }
+    }
+}
+
 impl HorizonEngine {
     pub fn new(
         device: wgpu::Device,
@@ -258,11 +348,30 @@ impl HorizonEngine {
         adapter_info: &wgpu::AdapterInfo,
         target_format: wgpu::TextureFormat,
     ) -> Self {
+        Self::new_with_mode(device, queue, adapter_info, target_format, None)
+    }
+
+    pub fn new_for_startup(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        adapter_info: &wgpu::AdapterInfo,
+        target_format: wgpu::TextureFormat,
+        initial_idx: usize,
+    ) -> Self {
+        Self::new_with_mode(device, queue, adapter_info, target_format, Some(initial_idx))
+    }
+
+    fn new_with_mode(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        adapter_info: &wgpu::AdapterInfo,
+        target_format: wgpu::TextureFormat,
+        only_world_idx: Option<usize>,
+    ) -> Self {
         let adapter_name = adapter_info.name.clone();
         let backend = format!("{:?}", adapter_info.backend);
-        let lower = adapter_name.to_lowercase();
-        let is_software = lower.contains("warp") || lower.contains("swiftshader") || lower.contains("llvmpipe") || adapter_info.device_type == wgpu::DeviceType::Cpu;
-        let is_mobile_gpu = lower.contains("adreno") || lower.contains("mali") || lower.contains("intel") && (lower.contains("uhd") || lower.contains("iris") || lower.contains("hd"));
+        let (gpu_tier, is_mobile_gpu, is_software) = classify_gpu(adapter_info);
+        let gpu_profile = gpu_tier.to_string();
         let hdr_format = wgpu::TextureFormat::Rgba16Float;
 
         let scene_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -278,9 +387,10 @@ impl HorizonEngine {
                 count: None,
             }],
         });
+        let cosmic_tex = crate::textures::CosmicTextures::load(&device, &queue, is_mobile_gpu, is_software);
         let scene_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("scene_pl"),
-            bind_group_layouts: &[Some(&scene_bgl)],
+            bind_group_layouts: &[Some(&scene_bgl), Some(&cosmic_tex.bgl)],
             immediate_size: 0,
         });
         let scene_ub = device.create_buffer(&wgpu::BufferDescriptor {
@@ -295,10 +405,14 @@ impl HorizonEngine {
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: scene_ub.as_entire_binding() }],
         });
 
-        let mut world_pipelines = Vec::with_capacity(WORLD_SHADERS.len());
+        let mut world_pipelines = Vec::with_capacity(WORLDS.len());
         let mut compile_errors = Vec::new();
         for (idx, w) in WORLDS.iter().enumerate() {
-            if w.bg_shader_idx < WORLD_SHADERS.len() {
+            let should_compile = match only_world_idx {
+                None => true,
+                Some(only) => idx == only,
+            };
+            if should_compile && w.bg_shader_idx < WORLD_SHADERS.len() {
                 match Self::compile_world_pipeline(&device, &scene_pl, hdr_format, w.id, WORLD_SHADERS[w.bg_shader_idx]) {
                     Ok(p) => world_pipelines.push(Some(p)),
                     Err(e) => {
@@ -562,12 +676,14 @@ impl HorizonEngine {
             hdr_format,
             adapter_name,
             backend,
+            gpu_profile,
             is_mobile_gpu,
             is_software,
             scene_bgl,
             scene_pl,
             scene_ub,
             scene_bg,
+            cosmic_tex,
             world_pipelines,
             compile_errors,
             post_bgl,
@@ -642,6 +758,95 @@ impl HorizonEngine {
         Ok(pipeline)
     }
 
+    pub fn has_world_pipeline(&self, idx: usize) -> bool {
+        self.world_pipelines.get(idx).and_then(|p| p.as_ref()).is_some()
+    }
+
+    pub fn install_world_pipeline(&mut self, idx: usize, res: Result<wgpu::RenderPipeline, String>) {
+        if idx >= self.world_pipelines.len() {
+            return;
+        }
+        match res {
+            Ok(p) => {
+                self.world_pipelines[idx] = Some(p);
+                self.compile_errors.retain(|(i, _)| *i != idx);
+            }
+            Err(e) => {
+                eprintln!("[WGSL ERROR] {} ({}): {}", WORLDS[idx].index, WORLDS[idx].id, e);
+                self.compile_errors.push((idx, e));
+            }
+        }
+        if idx == self.last_world_idx {
+            self.accum_count = 0;
+        }
+    }
+
+    pub fn spawn_bg_compiler(
+        &self,
+        initial_idx: usize,
+        priority_q: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<usize>>>,
+        tx: std::sync::mpsc::Sender<BgLoadMsg>,
+    ) {
+        let device = self.device.clone();
+        let layout = self.scene_pl.clone();
+        let hdr_format = self.hdr_format;
+        let total = WORLDS.len();
+        let initial_done = usize::from(self.has_world_pipeline(initial_idx));
+
+        // Seed queue: Home Screen showcase hero worlds first, then remaining catalog order
+        {
+            let mut q = priority_q.lock().unwrap();
+            let preferred = ["gargantua", "solar_system", "jwst", "dna", "caffeine"];
+            for pid in preferred {
+                if let Some(i) = WORLDS.iter().position(|w| w.id == pid) {
+                    if i != initial_idx && !q.contains(&i) {
+                        q.push_back(i);
+                    }
+                }
+            }
+            for i in 0..total {
+                if i != initial_idx && !q.contains(&i) {
+                    q.push_back(i);
+                }
+            }
+        }
+
+        std::thread::spawn(move || {
+            let mut done = initial_done;
+            let mut compiled = vec![false; total];
+            if initial_idx < total {
+                compiled[initial_idx] = true;
+            }
+            loop {
+                let next_idx = {
+                    let mut q = priority_q.lock().unwrap();
+                    let mut pick = None;
+                    while let Some(cand) = q.pop_front() {
+                        if cand < total && !compiled[cand] {
+                            pick = Some(cand);
+                            break;
+                        }
+                    }
+                    pick
+                };
+                let Some(idx) = next_idx else { break; };
+                compiled[idx] = true;
+                let w = &WORLDS[idx];
+                let _ = tx.send(BgLoadMsg::Status(format!("{} · {}", w.index, w.name)));
+                let res = if w.bg_shader_idx < WORLD_SHADERS.len() {
+                    Self::compile_world_pipeline(&device, &layout, hdr_format, w.id, WORLD_SHADERS[w.bg_shader_idx])
+                } else {
+                    Err("Missing shader index".to_string())
+                };
+                done += 1;
+                if tx.send(BgLoadMsg::PipelineDone { idx, res, done, total }).is_err() {
+                    return;
+                }
+            }
+            let _ = tx.send(BgLoadMsg::AllDone);
+        });
+    }
+
     pub fn recompile_world(&mut self, world_idx: usize, body: &str) -> Result<(), String> {
         let id = WORLDS[world_idx].id;
         let p = Self::compile_world_pipeline(&self.device, &self.scene_pl, self.hdr_format, id, body)?;
@@ -666,7 +871,7 @@ impl HorizonEngine {
         if self.is_software || world_id == "cycles" {
             return;
         }
-        if self.last_adapt.elapsed().as_millis() < 450 {
+        if self.last_adapt.elapsed().as_millis() < 1400 {
             return;
         }
         let max_s = if self.is_mobile_gpu {
@@ -694,15 +899,28 @@ impl HorizonEngine {
     fn ensure_targets(&mut self, display_w: u32, display_h: u32, quality: u32, auto_res: bool) {
         let q_target = if self.is_software {
             [0.5, 0.64, 0.76, 0.88][quality.min(3) as usize]
+        } else if !auto_res && quality == 3 {
+            // True pixel-native 4K ULTRA when user turns off auto-res or clicks 4K export!
+            1.0
         } else if self.is_mobile_gpu {
-            [0.58, 0.70, 0.82, 0.94][quality.min(3) as usize]
+            [0.58, 0.72, 0.86, 1.0][quality.min(3) as usize]
         } else {
             [0.68, 0.84, 1.0, 1.0][quality.min(3) as usize]
         };
         let scale = if auto_res { self.res_scale.min(q_target) } else { q_target };
         let mut rw = ((display_w as f32) * scale).floor().max(240.0) as u32;
         let mut rh = ((display_h as f32) * scale).floor().max(135.0) as u32;
-        let max_px = if self.is_software { 960 * 540 } else if self.is_mobile_gpu { 1280 * 720 } else { 1920 * 1080 };
+        let max_px = if self.is_software {
+            960 * 540
+        } else if !auto_res && quality == 3 {
+            3840 * 2160
+        } else if !auto_res && quality == 2 {
+            2560 * 1440
+        } else if self.is_mobile_gpu {
+            1920 * 1080
+        } else {
+            3840 * 2160
+        };
         if rw * rh > max_px {
             let s = (max_px as f32 / (rw * rh) as f32).sqrt();
             rw = ((rw as f32 * s).floor() as u32).max(240);
@@ -778,6 +996,7 @@ impl HorizonEngine {
         EngineInfo {
             adapter_name: self.adapter_name.clone(),
             backend: self.backend.clone(),
+            gpu_profile: self.gpu_profile.clone(),
             is_mobile_gpu: self.is_mobile_gpu,
             render_w: self.render_w,
             render_h: self.render_h,
@@ -788,6 +1007,7 @@ impl HorizonEngine {
             hdr_format: "Rgba16Float",
             loaded_meshes: self.mesh_bufs.len(),
             active_mesh_tris: self.active_mesh_tris,
+            tex_vram_mb: self.cosmic_tex.total_mb,
         }
     }
 
@@ -797,7 +1017,21 @@ impl HorizonEngine {
         let world_id = world.id;
         let mesh_info = world.mesh_key.and_then(|k| self.mesh_bufs.get(k));
         self.active_mesh_tris = mesh_info.map(|(_, vc)| *vc / 3).unwrap_or(0);
-        let Some(world_pl) = self.world_pipelines[fp.world_idx].as_ref().or(self.world_pipelines[0].as_ref()) else {
+        let Some(world_pl) = self.world_pipelines[fp.world_idx].as_ref() else {
+            let _rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("pending_clear"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: out_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.012, g: 0.020, b: 0.042, a: 1.0 }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                ..Default::default()
+            });
             return;
         };
 
@@ -867,6 +1101,7 @@ impl HorizonEngine {
             });
             rpass.set_pipeline(world_pl);
             rpass.set_bind_group(0, &self.scene_bg, &[]);
+            rpass.set_bind_group(1, &self.cosmic_tex.bg, &[]);
             rpass.draw(0..3, 0..1);
         }
 
@@ -891,6 +1126,7 @@ impl HorizonEngine {
                 });
                 rpass.set_pipeline(&self.mesh_pl);
                 rpass.set_bind_group(0, &self.scene_bg, &[]);
+                rpass.set_bind_group(1, &self.cosmic_tex.bg, &[]);
                 rpass.set_vertex_buffer(0, vbuf.slice(..));
                 rpass.draw(0..*vcount, 0..1);
             }
@@ -1015,7 +1251,7 @@ impl HorizonEngine {
             res_time: [fp.display_w as f32, fp.display_h as f32, fp.time, 0.0],
             params0: [fp.exposure, fp.bloom, fp.chroma, fp.grain],
             params1: [fp.warp, fp.flare, fp.sharpness, fp.flash],
-            params2: [0.0; 4],
+            params2: [0.0, 0.0, if fp.fxaa { 1.0 } else { 0.0 }, 0.0],
         };
         self.queue.write_buffer(&self.comp_ub, 0, bytemuck::bytes_of(&cu));
         let comp_bg = if use_accum { &post_bgs.comp_accum[self.accum_idx] } else { &post_bgs.comp_scene };
@@ -1053,10 +1289,12 @@ impl HorizonEngine {
                     misc: [fp.audio_bass, fp.warp, mode, fp.display_w as f32],
                 };
                 self.queue.write_buffer(&self.part_ub, 0, bytemuck::bytes_of(&pu));
-                let draw_n = if self.is_mobile_gpu {
-                    if world_id == "gargantua" || world_id == "corona" { 1600 } else { 2400 }
+                let draw_n = if fp.quality == 3 && !fp.auto_res {
+                    self.part_count
+                } else if self.is_mobile_gpu {
+                    if world_id == "gargantua" || world_id == "corona" { 2000 } else { 3200 }
                 } else if world_id == "gargantua" || world_id == "corona" {
-                    2600
+                    3200
                 } else if self.is_software {
                     2000
                 } else {

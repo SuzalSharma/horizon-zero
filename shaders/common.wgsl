@@ -17,6 +17,35 @@ struct Uniforms {
 
 @group(0) @binding(0) var<uniform> U: Uniforms;
 
+@group(1) @binding(0) var s_tex: sampler;
+@group(1) @binding(1) var t_milkyway: texture_2d<f32>;
+@group(1) @binding(2) var t_earth_day: texture_2d<f32>;
+@group(1) @binding(3) var t_earth_clouds: texture_2d<f32>;
+@group(1) @binding(4) var t_earth_night: texture_2d<f32>;
+@group(1) @binding(5) var t_earth_norm_spec: texture_2d<f32>;
+@group(1) @binding(6) var t_sun: texture_2d<f32>;
+@group(1) @binding(7) var t_jupiter: texture_2d<f32>;
+@group(1) @binding(8) var t_saturn: texture_2d<f32>;
+@group(1) @binding(9) var t_saturn_ring: texture_2d<f32>;
+@group(1) @binding(10) var t_moon: texture_2d<f32>;
+@group(1) @binding(11) var t_mars: texture_2d<f32>;
+@group(1) @binding(12) var t_outer_planets: texture_2d<f32>;
+
+// quad: 0=Mercury(0,0), 1=Venus(1,0), 2=Uranus(0,1), 3=Neptune(1,1)
+fn sampleOuterPlanet(uv: vec2<f32>, quad: i32) -> vec3<f32> {
+    let qx = f32(quad & 1);
+    let qy = f32((quad >> 1) & 1);
+    let u = qx * 0.5 + clamp(fract(uv.x), 0.002, 0.998) * 0.5;
+    let v = qy * 0.5 + clamp(uv.y, 0.002, 0.998) * 0.5;
+    return textureSampleLevel(t_outer_planets, s_tex, vec2<f32>(u, v), 0.0).rgb;
+}
+
+fn equirectUV(d: vec3<f32>) -> vec2<f32> {
+    let n = normalize(d + vec3<f32>(1e-6));
+    // Right-handed sphere (+Y north, +Z camera): -atan2(z, x) keeps East on the right & West on the left!
+    return vec2<f32>(0.5 - atan2(n.z, n.x) / TAU, 0.5 - asin(clamp(n.y, -1.0, 1.0)) / PI);
+}
+
 fn u_res() -> vec2<f32> { return U.res_time.xy; }
 fn u_time() -> f32 { return U.res_time.z; }
 fn u_worldTime() -> f32 { return U.res_time.w; }
@@ -269,86 +298,133 @@ fn pbrIBL(N: vec3<f32>, V: vec3<f32>, albedo: vec3<f32>, metallic: f32, rough: f
     return (kD * albedo * envDiff + F * envSpec * specAtten) * ao;
 }
 
-fn craterMoon(mn: vec3<f32>, sunDir: vec3<f32>, dayTint: vec3<f32>, nightTint: vec3<f32>, scale: f32) -> vec3<f32> {
-    let base = fbm3Fast(mn * (scale * 0.65));
-    let fine = fbm3Fast(mn * (scale * 2.4));
-    let cp = mn * scale;
-    let cid = floor(cp);
-    let cf = fract(cp) - 0.5;
-    var crater = 0.0;
-    var rimLit = 0.0;
-    let crnd = hash33(cid + 17.3);
-    let cpos = (crnd - 0.5) * 0.42;
-    let d = length(cf - cpos);
-    let r = mix(0.14, 0.36, crnd.z);
-    if (d < r * 1.35) {
-        let u = d / max(r, 0.05);
-        let bowl = smoothstep(0.0, 0.92, u);
-        let rim = exp(-pow((u - 1.0) * 5.5, 2.0));
-        crater = mix(-0.35, 0.0, bowl) + rim * 0.45;
-        let rimVec = normalize(cf - cpos + vec3<f32>(1e-5));
-        rimLit = rim * dot(rimVec, sunDir) * 0.55;
-    }
-    let maria = smoothstep(0.32, 0.68, base);
-    let albedo = mix(dayTint * 0.46, dayTint, maria) * (0.78 + 0.36 * fine + crater * 0.38);
+fn craterMoon(mn: vec3<f32>, sunDir: vec3<f32>, dayTint: vec3<f32>, nightTint: vec3<f32>, _scale: f32) -> vec3<f32> {
+    let uv = equirectUV(mn);
+    let texC = textureSampleLevel(t_moon, s_tex, uv, 0.0).rgb;
+    let h0 = dot(texC, vec3<f32>(0.299, 0.587, 0.114));
+    // 4K fine LRO crater rim derivative + regolith micro-relief
+    let hx = dot(textureSampleLevel(t_moon, s_tex, uv + vec2<f32>(0.00055, 0.0), 0.0).rgb, vec3<f32>(0.299, 0.587, 0.114));
+    let hy = dot(textureSampleLevel(t_moon, s_tex, uv + vec2<f32>(0.0, 0.00110), 0.0).rgb, vec3<f32>(0.299, 0.587, 0.114));
+    let tang = normalize(cross(vec3<f32>(0.0, 1.0, 0.001), mn));
+    let bitg = cross(mn, tang);
+    let microReg = (noise3(mn * 115.0) - 0.5) * 0.08;
+    let bumpN = normalize(mn - (tang * (hx - h0 + microReg) + bitg * (hy - h0 - microReg * 0.7)) * 2.45);
+
     let ndl = dot(mn, sunDir);
-    let lit = smoothstep(-0.08, 0.24, ndl);
-    let term = exp(-pow(ndl * 6.5, 2.0)) * 0.35;
-    let shading = clamp(max(ndl, 0.0) * 1.15 + rimLit * lit + term * 0.15, 0.0, 1.45);
-    return mix(nightTint + dayTint * term * 0.08, albedo * shading, lit);
+    let lit = smoothstep(-0.04, 0.20, ndl);
+    let shade = clamp(max(dot(bumpN, sunDir), 0.0) * 1.24, 0.0, 1.42);
+    let albedo = texC * mix(vec3<f32>(1.0), dayTint, 0.32);
+    let earthshine = nightTint * (0.45 + 0.55 * h0);
+    return mix(earthshine, albedo * shade, lit);
+}
+
+fn universeEarth(n: vec3<f32>, rn: vec3<f32>, cn: vec3<f32>, rd: vec3<f32>, sunDir: vec3<f32>, cloudAmt: f32, t: f32, atmoBoost: f32) -> vec3<f32> {
+    let uv = equirectUV(rn);
+    let cuv = equirectUV(cn);
+    let dayTex = textureSampleLevel(t_earth_day, s_tex, uv, 0.0).rgb;
+    let nightTex = textureSampleLevel(t_earth_night, s_tex, uv, 0.0).rgb;
+    let ns = textureSampleLevel(t_earth_norm_spec, s_tex, uv, 0.0);
+    let cloudRaw = textureSampleLevel(t_earth_clouds, s_tex, cuv, 0.0).r;
+
+    let oceanMask = smoothstep(0.32, 0.68, ns.b);
+    let isLand = 1.0 - oceanMask;
+
+    // Gentle real topographic relief (no over-amplified 30 KB JPEG block noise!)
+    let tang = normalize(cross(vec3<f32>(0.0, 1.0, 0.001), n));
+    let bitg = cross(n, tang);
+    let nXY = (ns.rg * 2.0 - 1.0) * mix(0.08, 1.35, isLand);
+    let litN = normalize(n + tang * nXY.x - bitg * nXY.y);
+
+    // Accurate NASA cloud layer + cloud shadow shifted cleanly in UV space (not unrotated world-space sunDir!)
+    let cCov = smoothstep(mix(0.62, 0.22, cloudAmt), mix(0.95, 0.80, cloudAmt), cloudRaw);
+    let sunEast = dot(sunDir, tang);
+    let sunNorth = dot(sunDir, bitg);
+    let cShUv = cuv + vec2<f32>(sunEast * -0.0038, sunNorth * -0.0076);
+    let cShRaw = textureSampleLevel(t_earth_clouds, s_tex, cShUv, 0.0).r;
+    let cShadow = 1.0 - 0.36 * smoothstep(mix(0.58, 0.20, cloudAmt), 0.90, cShRaw) * (0.65 + 0.35 * isLand);
+
+    let ndl = dot(n, sunDir);
+    let ndlBump = max(dot(litN, sunDir), 0.0);
+    let ndv = clamp(dot(n, -rd), 0.0, 1.0);
+    let day = smoothstep(-0.08, 0.14, ndl);
+
+    // Authentic NASA Blue Marble deep sapphire-navy oceans & natural continents!
+    let surfAlb = mix(dayTex * vec3<f32>(0.52, 0.68, 0.98), dayTex * 1.04, isLand);
+    let waveBreak = 0.80 + 0.20 * noise2(uv * vec2<f32>(260.0, 130.0) + vec2<f32>(t * 0.015, 0.0));
+    let glintRough = mix(0.20, 0.34, waveBreak);
+    let oceanSpec = pbrDirect(n, -rd, sunDir, vec3<f32>(1.55, 1.44, 1.24), vec3<f32>(0.042), 0.0, glintRough) * oceanMask * (1.0 - cCov * 0.92) * day * cShadow * waveBreak;
+    let landLit = surfAlb * (0.006 + ndlBump * 1.26) * cShadow;
+    // Clean sunlit white clouds with just a whisper of warm ivory along the terminator
+    let cTermX = (ndl - 0.04) * 8.0;
+    let cTermWarm = mix(vec3<f32>(0.97, 0.98, 1.0), vec3<f32>(1.08, 0.90, 0.78), exp(-(cTermX * cTermX)) * 0.30);
+    let cloudLit = cTermWarm * (0.010 + max(ndl + 0.04, 0.0) * 1.18) * (0.90 + 0.10 * cCov);
+    let dayCol = mix(landLit, cloudLit, cCov * 0.86) + oceanSpec;
+
+    // Night hemisphere: Black Marble golden city lights STRICTLY gated to dusk/night (no daylight bleed!)
+    let nightMask = smoothstep(0.02, -0.18, ndl);
+    let cityMask = (1.0 - cCov * 0.78) * nightMask;
+    let nightCities = nightTex * vec3<f32>(1.75, 1.28, 0.74) * 1.45 * cityMask;
+    let lat = abs(rn.y);
+    let aurX = (lat - 0.91) * 20.0;
+    let aurBand = exp(-(aurX * aurX));
+    let aurWave = pow(max(0.5 + 0.5 * sin(atan2(rn.z, rn.x) * 7.0 + t * 0.45), 0.0), 2.5);
+    let aurora = vec3<f32>(0.12, 1.08, 0.68) * aurBand * aurWave * nightMask * 0.58;
+    let nightCol = surfAlb * 0.006 + nightCities + aurora;
+
+    var col = mix(nightCol, dayCol, day);
+
+    // Authentic thin sapphire-blue Rayleigh atmosphere rim (eliminates thick orange blush smudge!)
+    let limb = pow(max(1.0 - ndv, 0.0), 4.2);
+    let termX = (ndl + 0.01) * 9.0;
+    let termBand = exp(-(termX * termX));
+    let atmoBlue = vec3<f32>(0.20, 0.58, 1.48);
+    let atmoSunset = vec3<f32>(1.15, 0.74, 0.46);
+    let atmoCol = mix(atmoBlue, atmoSunset, termBand * 0.18);
+    let hazeDay = vec3<f32>(0.14, 0.36, 0.85) * pow(max(1.0 - ndv, 0.0), 2.4) * smoothstep(-0.1, 0.5, ndl) * 0.14;
+    col += (atmoCol * limb * (0.08 + 1.05 * smoothstep(-0.16, 0.35, ndl)) + hazeDay) * atmoBoost;
+    return col;
+}
+
+fn solarPhotosphere(rn: vec3<f32>, t: f32, granBoost: f32) -> vec3<f32> {
+    // Dual-layer counter-drifting real SDO solar photosphere map (no static freeze, no blurry noise!)
+    let u1 = equirectUV(rn) + vec2<f32>(t * 0.014, 0.0);
+    let u2 = equirectUV(normalize(vec3<f32>(rn.z, rn.y, -rn.x))) + vec2<f32>(-t * 0.009, sin(t * 0.04) * 0.02);
+    let s1 = textureSampleLevel(t_sun, s_tex, u1, 0.0).rgb;
+    let s2 = textureSampleLevel(t_sun, s_tex, u2, 0.0).rgb;
+    let s = mix(s1, s2, 0.42 + 0.14 * sin(t * 0.25 + rn.y * 5.0));
+    // Keep SDO granulation crisp & fiery amber-orange without clipping highlights to flat cream!
+    return pow(max(s, vec3<f32>(0.0)), vec3<f32>(1.08, 1.26, 1.48)) * mix(0.95, 1.58, clamp(granBoost, 0.0, 1.5));
 }
 
 fn deepSpaceSky(dir: vec3<f32>, seedOffset: f32) -> vec3<f32> {
     let d = normalize(dir + vec3<f32>(1e-6));
     let s = seedOffset;
-    var col = vec3<f32>(0.0018, 0.0028, 0.0068);
-
     var gDir = d;
     let ryz = rot2(0.42 + s * 0.25) * gDir.yz;
     gDir.y = ryz.x; gDir.z = ryz.y;
     let rxz = rot2(-0.55 + s * 0.4) * gDir.xz;
     gDir.x = rxz.x; gDir.z = rxz.y;
 
-    let band = exp(-abs(gDir.y) * 5.8);
-    let bandWide = exp(-abs(gDir.y) * 2.1);
+    // REAL 8K/4K Solar System Scope + Gaia/ESO Milky Way & starfield panorama (lod=0 keeps stars razor-sharp!)
+    let mwRaw = textureSampleLevel(t_milkyway, s_tex, equirectUV(gDir), 0.0).rgb;
+    var col = vec3<f32>(0.0008, 0.0014, 0.0036) + pow(max(mwRaw, vec3<f32>(0.0)), vec3<f32>(1.02, 1.00, 0.96)) * 3.45;
 
-    // Fast 5-noise3 Milky Way (down from 9 noise3 calls — ~45% cheaper background across all worlds!)
-    let wp = gDir * 2.2 + vec3<f32>(s * 2.1, 0.8, 1.9);
-    let warp = 0.65 * noise3(wp) + 0.35 * noise3(wp * 2.13 + vec3<f32>(7.1, 3.3, 5.9));
-    let np = gDir * 3.8 + vec3<f32>(warp * 0.9, 1.2, 2.4);
-    let n1 = 0.62 * noise3(np) + 0.38 * noise3(np * 2.09 + vec3<f32>(11.2, 5.7, 3.1));
-    let n2 = noise3(gDir * 9.5 + vec3<f32>(2.1, s * 4.3, 4.9));
-    let dustRift = smoothstep(0.40, 0.72, n2);
-
-    let nebWarm = palette(0.08 + s * 0.37, vec3<f32>(0.32, 0.22, 0.20), vec3<f32>(0.34, 0.22, 0.18), vec3<f32>(1.0), vec3<f32>(0.0, 0.14, 0.30));
-    let nebCool = palette(0.60 + s * 0.29, vec3<f32>(0.14, 0.26, 0.50), vec3<f32>(0.18, 0.22, 0.40), vec3<f32>(1.0), vec3<f32>(0.42, 0.55, 0.78));
-
-    var mw = mix(nebCool, nebWarm, smoothstep(0.28, 0.78, n1));
-    mw *= band * (0.28 + 0.95 * pow(n1, 1.4)) * (1.0 - 0.76 * dustRift);
-    mw += nebCool * bandWide * 0.055 * n1;
-    col += max(mw, vec3<f32>(0.0)) * 0.72;
-
-    let bulge = exp(-dot(gDir.yz, gDir.yz) * 8.5) * smoothstep(-0.2, 0.95, gDir.x);
-    col += nebWarm * bulge * 0.24 * (0.65 + 0.35 * n1);
-
-    for (var layer = 0; layer < 3; layer++) {
-        let scale = select(select(410.0, 235.0, layer == 1), 115.0, layer == 0);
-        let p = d * scale;
-        let id = floor(p);
-        let f = fract(p) - 0.5;
-        let rnd = hash33(id + f32(layer) * 41.3 + s * 11.1);
-        let dist = length(f - (rnd - 0.5) * 0.68);
-        let thresh = select(select(0.935, 0.952, layer == 1), 0.972, layer == 0);
-        if (rnd.x > thresh) {
-            let gain = select(select(0.95, 2.1, layer == 1), 5.2, layer == 0);
-            let lum = pow(smoothstep(thresh, 1.0, rnd.x), 2.1) * gain;
-            let temp = mix(2900.0, 15500.0, rnd.y);
-            let maxSz = select(0.062, 0.088, layer == 0);
-            let sz = mix(0.032, maxSz, rnd.z);
-            let core = exp(-dist * dist / (sz * sz));
-            let halo = select(0.0, exp(-dist * 10.5) * 0.18, layer == 0);
-            col += blackbody(temp) * (core + halo) * lum;
-        }
+    // Crisp 4K HDR blackbody foreground stars + deep micro-star dust layer (Hubble/Webb long exposure!)
+    let p = d * 168.0;
+    let id = floor(p);
+    let f = fract(p) - 0.5;
+    let rnd = hash33(id + s * 11.1);
+    if (rnd.x > 0.976) {
+        let dist = length(f - (rnd - 0.5) * 0.65);
+        let lum = pow(smoothstep(0.976, 1.0, rnd.x), 2.3) * 5.6;
+        let sz = mix(0.020, 0.048, rnd.z);
+        col += blackbody(mix(3100.0, 16500.0, rnd.y)) * (exp(-dist * dist / (sz * sz)) + exp(-dist * 15.0) * 0.12) * lum;
+    }
+    let pm = d * 320.0;
+    let rm = hash33(floor(pm) + s * 29.7);
+    if (rm.x > 0.968) {
+        let dm = length((fract(pm) - 0.5) - (rm - 0.5) * 0.58);
+        col += blackbody(mix(3600.0, 12800.0, rm.y)) * exp(-dm * dm * 160.0) * (0.35 + 1.15 * rm.z);
     }
     return col;
 }

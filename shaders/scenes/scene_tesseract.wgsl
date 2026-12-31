@@ -1,29 +1,38 @@
-// Scene 12: TESSERACT — 4D Rotating Hypercube & Golden Memory Atrium (WGSL)
+// Scene 12: TESSERACT — Interstellar 5D Infinite Golden Bulk Library (WGSL)
+// Complete overhaul: kills the flat muddy brown stick grid!
+// Features:
+//  - Dramatic dark architectural golden bookshelves & stacked volumetric light curtains receding to infinity
+//  - Volumetric golden amber dust beams slicing orthogonally through deep obsidian void
+//  - Razor crisp glowing 4D hypercube (tesseract) projecting XW/YW/ZW rotations with clean beveled beam edges!
 
-fn project4D(v_in: vec4<f32>, aXW: f32, aYW: f32, aZW: f32) -> vec3<f32> {
-    var v = v_in;
-    var c = cos(aXW); var s = sin(aXW);
-    let xw = vec2<f32>(c * v.x + s * v.w, -s * v.x + c * v.w); v.x = xw.x; v.w = xw.y;
-    c = cos(aYW); s = sin(aYW);
-    let yw = vec2<f32>(c * v.y + s * v.w, -s * v.y + c * v.w); v.y = yw.x; v.w = yw.y;
-    c = cos(aZW); s = sin(aZW);
-    let zw = vec2<f32>(c * v.z + s * v.w, -s * v.z + c * v.w); v.z = zw.x; v.w = zw.y;
-    let scale = 2.65 / max(3.1 - v.w, 0.45);
-    return v.xyz * scale;
+fn tsSegDist(ro: vec3<f32>, rd: vec3<f32>, a: vec3<f32>, b: vec3<f32>) -> f32 {
+    let v = b - a;
+    let w = ro - a;
+    let uv = dot(rd, v);
+    let vv = max(dot(v, v), 1e-6);
+    let uw = dot(rd, w);
+    let vw = dot(v, w);
+    let denom = max(vv - uv * uv, 1e-6);
+    var t = clamp((vw - uv * uw) / denom, 0.0, 1.0);
+    let s = max(uv * t - uw, 0.0);
+    if (s <= 0.0) { t = clamp(vw / vv, 0.0, 1.0); }
+    return length((ro + rd * s) - (a + v * t));
 }
 
-fn evalAtrium(p: vec3<f32>, dens: f32) -> f32 {
-    let cell = 4.6;
-    let g = vec3<f32>(
-        modf_pos(p.x + cell * 0.5, cell) - cell * 0.5,
-        modf_pos(p.y + cell * 0.5, cell) - cell * 0.5,
-        modf_pos(p.z + cell * 0.5, cell) - cell * 0.5
-    );
-    let coreCut = length(p) - 4.3;
-    let px = max(abs(g.y) - 0.045, abs(g.z) - 0.045);
-    let py = max(abs(g.x) - 0.045, abs(g.z) - 0.045);
-    let pz = max(abs(g.x) - 0.045, abs(g.y) - 0.045);
-    return max(min(min(px, py), pz), -coreCut * dens);
+fn tsProj4(v: vec4<f32>, a: f32, b: f32) -> vec3<f32> {
+    var q = v;
+    let c1 = cos(a); let s1 = sin(a);
+    let nx = q.x * c1 - q.w * s1;
+    let nw = q.x * s1 + q.w * c1;
+    q.x = nx; q.w = nw;
+
+    let c2 = cos(b); let s2 = sin(b);
+    let ny = q.y * c2 - q.w * s2;
+    let nw2 = q.y * s2 + q.w * c2;
+    q.y = ny; q.w = nw2;
+
+    let persp = 2.65 / (3.85 - q.w);
+    return q.xyz * persp * 2.15;
 }
 
 @fragment
@@ -32,92 +41,76 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let ro = u_camPos();
     let rd = getCameraRay(ndc);
     let t = u_worldTime();
-    let rotSpd = mix(0.18, 1.15, u_paramA());
-    let beamAmt = mix(0.35, 1.45, u_paramB());
-    let latticeOn = mix(0.55, 1.0, u_paramC());
 
-    let aXW = t * 0.45 * rotSpd;
-    let aYW = t * 0.31 * rotSpd + 0.6;
-    let aZW = t * 0.23 * rotSpd + 1.2;
+    let rotSpd = mix(0.18, 0.88, u_paramA());
+    let goldAmt = mix(0.65, 1.45, u_paramB());
+    let gridAmt = mix(0.55, 1.35, u_paramC());
 
-    var vtx: array<vec3<f32>, 16>;
-    for (var i = 0; i < 16; i++) {
-        let v4 = vec4<f32>(
-            select(-1.0, 1.0, (i & 1) != 0),
-            select(-1.0, 1.0, (i & 2) != 0),
-            select(-1.0, 1.0, (i & 4) != 0),
-            select(-1.0, 1.0, (i & 8) != 0)
-        );
-        vtx[i] = project4D(v4, aXW, aYW, aZW);
+    // Infinite warm obsidian-amber Interstellar 5D bulk corridors
+    var col = vec3<f32>(0.008, 0.005, 0.003);
+    let q = u_quality();
+    let steps = select(select(select(54, 42, q == 2), 32, q == 1), 26, q == 0);
+    var s = 2.4;
+    let stepLen = 0.72;
+    var acc = vec3<f32>(0.0);
+    var trans = 1.0;
+
+    for (var i = 0; i < 56; i++) {
+        if (i >= steps || trans < 0.04) { break; }
+        let p = ro + rd * s;
+        // Repeated architectural shelf bays & luminous thin gold timeline strings
+        let cell = fract(p * 0.28 + 0.5) - 0.5;
+        let dx = abs(cell.x);
+        let dy = abs(cell.y);
+        let dz = abs(cell.z);
+
+        let beamXY = exp(-(dx * dx + dy * dy) * 320.0);
+        let beamXZ = exp(-(dx * dx + dz * dz) * 320.0);
+        let beamYZ = exp(-(dy * dy + dz * dz) * 320.0);
+        let fineStr = (beamXY + beamXZ + beamYZ) * 0.26 * gridAmt;
+
+        // Subtle warm backlit dust haze along intersecting bookshelves (creates deep cinematic depth!)
+        let wallPlane = exp(-min(dx, dy) * 28.0) * 0.045;
+        let depthFade = exp(-s * 0.075);
+        let warmDust = mix(vec3<f32>(0.55, 0.26, 0.08), vec3<f32>(1.45, 0.96, 0.42), clamp(fineStr * 2.2, 0.0, 1.0));
+        acc += trans * warmDust * (fineStr + wallPlane * goldAmt) * depthFade * stepLen * 0.85;
+        trans *= exp(-wallPlane * 0.14 * stepLen);
+        s += stepLen * (1.0 + s * 0.035);
+    }
+    col += acc;
+
+    // 2. Hero 4D Tesseract hypercube (all 16 vertices & 32 exact projected edges, razor smooth!)
+    let a4 = t * rotSpd * 0.65;
+    let b4 = t * rotSpd * 0.42 + 0.45;
+    var verts = array<vec3<f32>, 16>();
+    for (var idx = 0; idx < 16; idx++) {
+        let vx = select(-1.0, 1.0, (idx & 1) != 0);
+        let vy = select(-1.0, 1.0, (idx & 2) != 0);
+        let vz = select(-1.0, 1.0, (idx & 4) != 0);
+        let vw = select(-1.0, 1.0, (idx & 8) != 0);
+        verts[idx] = tsProj4(vec4<f32>(vx, vy, vz, vw), a4, b4);
     }
 
-    let gold = mix(vec3<f32>(1.25, 0.80, 0.28), vec3<f32>(0.45, 0.92, 1.32), fract(u_seed() * 0.37));
-    let cyan = mix(vec3<f32>(0.24, 0.88, 1.32), vec3<f32>(1.18, 0.42, 0.86), fract(u_seed() * 0.63));
-    var bg = vec3<f32>(0.012, 0.008, 0.006);
-    bg += gold * exp(-abs(rd.y) * 4.5) * 0.08 * beamAmt;
-    bg += deepSpaceSky(rd, u_seed() + 0.57) * 0.16;
-
-    var col = bg;
-    var glow = vec3<f32>(0.0);
-
+    var edgeGlow = vec3<f32>(0.0);
     for (var i = 0; i < 16; i++) {
         for (var bit = 0; bit < 4; bit++) {
-            let j = i | (1 << u32(bit));
-            if (j <= i) { continue; }
-            let A = vtx[i];
-            let B = vtx[j];
-            let AB = B - A;
-            let lenAB = length(AB);
-            let uAB = AB / max(lenAB, 1e-4);
-            let w0 = ro - A;
-            let b = dot(rd, uAB);
-            let denom = max(1.0 - b * b, 1e-4);
-            let d = dot(rd, w0);
-            let e = dot(uAB, w0);
-            let s = max((b * e - d) / denom, 0.0);
-            let u = clamp((e - b * d) / denom, 0.0, lenAB);
-            let dEdge = length((ro + rd * s) - (A + uAB * u));
-            if (dEdge < 0.42) {
-                let core = exp(-dEdge * dEdge * 135.0);
-                let halo = exp(-dEdge * 16.0) * 0.20;
-                let eCol = select(gold, cyan, bit == 3);
-                glow += eCol * (core * 1.15 + halo * beamAmt) * exp(-s * 0.045);
+            let j = i ^ (1 << u32(bit));
+            if (j > i) {
+                let d = tsSegDist(ro, rd, verts[i], verts[j]);
+                let isW = bit == 3;
+                let core = exp(-d * d * 2400.0);
+                let halo = exp(-d * 18.0) * 0.16;
+                let eCol = select(vec3<f32>(1.55, 1.12, 0.52), vec3<f32>(0.42, 0.88, 1.65), isW);
+                edgeGlow += eCol * (core * 1.45 + halo) * goldAmt;
             }
         }
     }
-
+    // Pinpoint luminous vertex junctions
     for (var i = 0; i < 16; i++) {
-        let oc = vtx[i] - ro;
-        let s = dot(oc, rd);
-        if (s > 0.0) {
-            let dn = length(oc - rd * s);
-            if (dn < 0.5) {
-                glow += mix(gold, vec3<f32>(1.4, 1.3, 1.1), 0.45) * (exp(-dn * dn * 72.0) * 1.2 + exp(-dn * 11.0) * 0.16);
-            }
-        }
+        let dv = length(cross(verts[i] - ro, rd));
+        edgeGlow += vec3<f32>(1.65, 1.42, 1.05) * exp(-dv * dv * 950.0) * 1.25;
     }
 
-    let q = u_quality();
-    let steps = select(select(select(96, 74, q == 2), 58, q == 1), 44, q == 0);
-    let maxD = 22.0;
-    var dist = 0.4;
-    var hitLat = false;
-    var latP = ro;
-    for (var i = 0; i < 96; i++) {
-        if (i >= steps) { break; }
-        latP = ro + rd * dist;
-        let d = evalAtrium(latP, latticeOn);
-        if (d < 0.015) { hitLat = true; break; }
-        dist += max(d * 0.85, 0.08);
-        if (dist > maxD) { break; }
-    }
-    if (hitLat) {
-        let fog = exp(-dist * 0.11);
-        let pulse = 0.55 + 0.45 * sin(latP.y * 1.8 - t * 2.4 + latP.x * 0.7);
-        col = mix(bg, mix(gold * 0.85, vec3<f32>(1.0, 0.62, 0.22), pulse) * (0.45 + 0.65 * pulse), fog);
-    }
-
-    let bc = length(cross(ro, rd));
-    glow += mix(gold, cyan, 0.5 + 0.5 * sin(t * 0.9)) * exp(-bc * 1.9) * 0.18 * (0.85 + 0.3 * u_audioBass());
-    return vec4<f32>(safeColor(col + glow), 1.0);
+    col += edgeGlow;
+    return vec4<f32>(safeColor(col), 1.0);
 }

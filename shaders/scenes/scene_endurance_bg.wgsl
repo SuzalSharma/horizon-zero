@@ -1,6 +1,6 @@
-// Scene 25/26: ENDURANCE & JWST — Photoreal Orbital Earth-Like Backdrop (WGSL)
-// Features swirling multi-octave cumulus decks, coastlines, specular oceans, night terminator
-// city lights, warm sunset Rayleigh scattering, & clean pinpoint stars.
+// Scene 25/26: ENDURANCE & JWST — Universe-Sandbox Orbital 4K/8K Earth Backdrop (WGSL)
+// Renders the real Solar System Scope / NASA Blue Marble Earth (normal-mapped mountains, ocean glint,
+// swirling cloud shadows, Black Marble night cities, Rayleigh sunset limb) + Milky Way sky!
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
@@ -8,15 +8,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let rd = getCameraRay(ndc);
     let t = u_worldTime();
 
-    var col = deepSpaceSky(rd, u_seed() + 0.77) * 0.92;
+    var col = deepSpaceSky(rd, u_seed() + 0.77) * 0.96;
 
     // Shared sun direction with mesh_pbr.wgsl
     let sunAng = mix(-0.95, 0.95, u_paramC());
     let sunDir = normalize(vec3<f32>(cos(sunAng) * 0.72, 0.44, sin(sunAng) * 0.45 + 0.62));
 
     let sd = max(dot(rd, sunDir), 0.0);
-    col += vec3<f32>(2.4, 1.98, 1.48) * smoothstep(0.9988, 0.9997, sd) * 2.4;
-    col += vec3<f32>(1.15, 0.78, 0.44) * pow(sd, 64.0) * 0.28;
+    col += vec3<f32>(2.8, 2.2, 1.6) * smoothstep(0.9988, 0.9997, sd) * 2.6;
+    col += vec3<f32>(1.15, 0.78, 0.44) * pow(sd, 64.0) * 0.34;
 
     let pCenter = vec3<f32>(-18.0, -24.5, -34.0);
     let pR = 25.5;
@@ -31,51 +31,33 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let hp = ro + rd * th;
             let n = normalize(hp - pCenter);
             var rn = n;
-            let rot = rot2(t * 0.008) * rn.xz;
+            let rot = rot2(1.85 + t * 0.008) * rn.xz;
             rn.x = rot.x; rn.z = rot.y;
 
-            let ndl = dot(n, sunDir);
-            let ndv = max(dot(n, -rd), 0.0);
-            let lit = smoothstep(-0.16, 0.34, ndl);
+            var cn = n;
+            let crot = rot2(1.92 + t * 0.011) * cn.xz;
+            cn.x = crot.x; cn.z = crot.y;
 
-            // Multi-octave continents + swirling atmospheric weather systems
-            let warp = fbm3Fast(rn * 2.4 + vec3<f32>(1.7, 3.1, 0.9));
-            let geo = fbm3(rn * 3.8 + vec3<f32>(warp * 0.65, 0.4, -warp * 0.4));
-            let landMask = smoothstep(0.50, 0.56, geo);
-            let mtn = ridgedFbm3(rn * 9.5 + vec3<f32>(warp * 0.5));
-            let oceanAlb = mix(vec3<f32>(0.008, 0.042, 0.145), vec3<f32>(0.018, 0.088, 0.220), smoothstep(0.28, 0.52, geo));
-            let landAlb = mix(vec3<f32>(0.055, 0.115, 0.058), vec3<f32>(0.24, 0.20, 0.14), smoothstep(0.35, 0.85, mtn));
-            let surfAlb = mix(oceanAlb, landAlb, landMask);
-
-            let cWarp = fbm3Fast(rn * 3.1 + vec3<f32>(t * 0.012, 0.0, -t * 0.009));
-            let cloudField = fbm3(rn * 5.8 + vec3<f32>(cWarp * 1.35 + t * 0.006, 0.0, -cWarp * 0.9));
-            let fineCloud = noise3(rn * 18.0 + vec3<f32>(cWarp * 2.2));
-            let clouds = smoothstep(0.46, 0.78, cloudField * 0.78 + fineCloud * 0.26);
-
-            // Crisp solar glint on open ocean water
-            let halfV = normalize(sunDir - rd);
-            let spec = pow(max(dot(n, halfV), 0.0), 42.0) * (1.0 - landMask) * (1.0 - clouds * 0.85) * lit;
-
-            var alb = mix(surfAlb, vec3<f32>(0.84, 0.89, 0.96), clouds * 0.82);
-            let nightMask = smoothstep(0.08, -0.22, ndl);
-            let cityMask = landMask * smoothstep(0.58, 0.74, noise3(rn * 28.0)) * smoothstep(0.48, 0.70, noise3(rn * 72.0)) * (1.0 - clouds * 0.75);
-            let cities = vec3<f32>(1.45, 0.92, 0.36) * cityMask * nightMask * 0.65;
-
-            let fres = pow(max(1.0 - ndv, 0.0), 3.4);
-            let atmTint = mix(vec3<f32>(0.14, 0.48, 1.28), vec3<f32>(0.42, 0.78, 1.45), fres);
-            let term = exp(-pow(ndl * 7.5, 2.0)) * smoothstep(-0.22, 0.06, ndl);
-
-            col = alb * (0.010 + 1.05 * lit)
-                + vec3<f32>(1.25, 1.08, 0.88) * spec * 0.65
-                + cities
-                + atmTint * fres * (0.20 + 0.95 * lit)
-                + vec3<f32>(1.35, 0.50, 0.18) * term * 0.38 * fres;
+            col = universeEarth(n, rn, cn, rd, sunDir, 0.62, t, 1.12);
         }
     } else {
         let closestDist = length(cross(oc, rd));
         let h = max(closestDist - pR, 0.0);
-        let halo = exp(-h * 0.62) * smoothstep(0.0, 0.5, -b);
-        col += vec3<f32>(0.16, 0.58, 1.38) * halo * 0.58;
+        let closestPt = normalize(oc + rd * (-b) + vec3<f32>(1e-6));
+        let lit = smoothstep(-0.32, 0.30, dot(closestPt, sunDir));
+        let halo = (exp(-h * 0.52) * 0.65 + exp(-h * 1.65) * 0.55) * smoothstep(0.0, 0.5, -b);
+        let term = exp(-pow(dot(closestPt, sunDir) * 5.2, 2.0));
+        let rimHue = mix(vec3<f32>(0.16, 0.58, 1.52), vec3<f32>(1.38, 0.54, 0.18), term * 0.35);
+        col += rimHue * halo * (0.12 + 0.88 * lit) * 0.78;
+    }
+
+    // Subtle sunlit orbital micro-dust glints drifting in LEO
+    let mp = rd * 28.0 + vec3<f32>(t * 0.025, -t * 0.015, t * 0.02);
+    let mCell = floor(mp);
+    let mRnd = hash33(mCell + 13.7);
+    if (mRnd.x > 0.968) {
+        let md = length((fract(mp) - 0.5) - (mRnd - 0.5) * 0.55);
+        col += vec3<f32>(0.92, 0.94, 1.0) * exp(-md * md * 92.0) * 0.16;
     }
 
     return vec4<f32>(safeColor(col), 1.0);

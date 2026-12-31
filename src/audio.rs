@@ -11,6 +11,41 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiSound {
+    Hover,
+    Click,
+    Tab,
+    DrawerOpen,
+    DrawerClose,
+    ToggleOn,
+    ToggleOff,
+    WorldSwitch,
+    Shutter,
+    SliderTick,
+    Confirm,
+    Error,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct UiVoice {
+    active: bool,
+    kind: UiSound,
+    age: f32,
+    ph1: f32,
+    ph2: f32,
+    ph3: f32,
+    pan: f32,
+    key_r: f32,
+}
+
+impl Default for UiVoice {
+    fn default() -> Self {
+        Self { active: false, kind: UiSound::Click, age: 0.0, ph1: 0.0, ph2: 0.0, ph3: 0.0, pan: 0.0, key_r: 1.0 }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct AudioTelemetry {
@@ -29,12 +64,14 @@ pub struct SeqSnapshot {
 
 struct SynthShared {
     enabled: bool,
+    ui_sfx_enabled: bool,
     mood_idx: usize,
     key_ratio: f32,
     volume: f32,
     time_dilation: f32,
     warp_trigger: bool,
     ping_trigger: bool,
+    ui_queue: Vec<(UiSound, f32)>,
     seq: SeqSnapshot,
     energy: f32,
     bass: f32,
@@ -173,6 +210,8 @@ pub struct AudioEngine {
     shared: Arc<Mutex<SynthShared>>,
     needs_reconnect: Arc<AtomicBool>,
     stream: Option<cpal::Stream>,
+    last_hover: Mutex<Instant>,
+    last_slider: Mutex<Instant>,
 }
 
 /// Damped feedback comb filter (Freeverb building block)
@@ -314,6 +353,11 @@ struct DspState {
     local_b: f32,
     local_h: f32,
     prev_y: f32,
+    // Polyphonic glass-haptic UI sound foley pool
+    ui_voices: [UiVoice; 10],
+    ui_cursor: usize,
+    ui_rng: u32,
+    ui_bp: Svf,
 }
 
 impl DspState {
@@ -390,7 +434,235 @@ impl DspState {
             local_b: 0.0,
             local_h: 0.0,
             prev_y: 0.0,
+            ui_voices: [UiVoice::default(); 10],
+            ui_cursor: 0,
+            ui_rng: 0x9E37_79B9,
+            ui_bp: Svf::new(),
         }
+    }
+
+    #[inline]
+    fn spawn_ui(&mut self, kind: UiSound, pan: f32, key_r: f32) {
+        let idx = self.ui_cursor % self.ui_voices.len();
+        self.ui_cursor = self.ui_cursor.wrapping_add(1);
+        self.ui_voices[idx] = UiVoice {
+            active: true,
+            kind,
+            age: 0.0,
+            ph1: 0.0,
+            ph2: 0.0,
+            ph3: 0.0,
+            pan: pan.clamp(-0.75, 0.75),
+            key_r,
+        };
+    }
+
+    #[inline]
+    fn ui_noise(&mut self) -> f32 {
+        let mut x = self.ui_rng;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.ui_rng = x;
+        (x as f32) / (u32::MAX as f32) * 2.0 - 1.0
+    }
+
+    fn tick_ui_voices(&mut self, dt: f32) -> (f32, f32, f32) {
+        let mut l = 0.0_f32;
+        let mut r = 0.0_f32;
+        let mut rev = 0.0_f32;
+        let tau = std::f32::consts::TAU;
+        let sr = self.sr;
+        for i in 0..self.ui_voices.len() {
+            if !self.ui_voices[i].active { continue; }
+            let mut v = self.ui_voices[i];
+            v.age += dt;
+            let t = v.age;
+            let k = v.key_r;
+            let mut mono = 0.0_f32;
+            let mut r_amt = 0.16_f32;
+            let mut done = false;
+
+            match v.kind {
+                UiSound::Hover => {
+                    if t > 0.026 { done = true; }
+                    else {
+                        let env = (t / 0.003).min(1.0) * (-t * 165.0).exp();
+                        // Warm velvet glass micro-tick (no shrill high-freq zing!)
+                        let f = (1160.0 + 180.0 * v.pan) * k.clamp(0.85, 1.18);
+                        v.ph1 = (v.ph1 + f * dt).fract();
+                        let nz = self.ui_noise();
+                        let (_, bp) = self.ui_bp.tick(nz, 1950.0, sr, 0.28);
+                        mono = ((v.ph1 * tau).sin() * 0.80 + bp * 0.20) * env * 0.032;
+                        r_amt = 0.09;
+                    }
+                }
+                UiSound::SliderTick => {
+                    if t > 0.019 { done = true; }
+                    else {
+                        let env = (t / 0.002).min(1.0) * (-t * 230.0).exp();
+                        v.ph1 = (v.ph1 + 780.0 * dt).fract();
+                        mono = (v.ph1 * tau).sin() * env * 0.028;
+                        r_amt = 0.04;
+                    }
+                }
+                UiSound::Click => {
+                    if t > 0.068 { done = true; }
+                    else {
+                        // Tactile ceramic-glass detent (warm body + delicate muted click)
+                        let env = (t / 0.0025).min(1.0) * (-t * 64.0).exp();
+                        let f = 340.0 + 280.0 * (-t * 105.0).exp();
+                        v.ph1 = (v.ph1 + f * dt).fract();
+                        v.ph2 = (v.ph2 + 1680.0 * dt).fract();
+                        let spark = (-t * 280.0).exp() * 0.22;
+                        mono = ((v.ph1 * tau).sin() * 0.88 + (v.ph2 * tau).sin() * spark) * env * 0.115;
+                        r_amt = 0.12;
+                    }
+                }
+                UiSound::Tab => {
+                    if t > 0.17 { done = true; }
+                    else {
+                        let env = (t / 0.005).min(1.0) * (-t * 22.0).exp();
+                        v.ph1 = (v.ph1 + 392.0 * k * dt).fract();
+                        v.ph2 = (v.ph2 + 587.33 * k * dt).fract();
+                        let e2 = (-t * 32.0).exp();
+                        mono = ((v.ph1 * tau).sin() * 0.72 + (v.ph2 * tau).sin() * 0.36 * e2) * env * 0.088;
+                        r_amt = 0.22;
+                    }
+                }
+                UiSound::DrawerOpen => {
+                    if t > 0.22 { done = true; }
+                    else {
+                        let env = (t / 0.022).min(1.0) * (-t * 15.0).exp();
+                        let f = 260.0 + 380.0 * (1.0 - (-t * 15.0).exp());
+                        v.ph1 = (v.ph1 + f * dt).fract();
+                        let nz = self.ui_noise();
+                        let (_, bp) = self.ui_bp.tick(nz, 540.0 + 1350.0 * (t / 0.22), sr, 0.32);
+                        mono = (soft_tri(v.ph1) * 0.62 + bp * 0.38) * env * 0.085;
+                        r_amt = 0.26;
+                    }
+                }
+                UiSound::DrawerClose => {
+                    if t > 0.18 { done = true; }
+                    else {
+                        let env = (t / 0.014).min(1.0) * (-t * 19.0).exp();
+                        let f = 220.0 + 340.0 * (-t * 18.0).exp();
+                        v.ph1 = (v.ph1 + f * dt).fract();
+                        let nz = self.ui_noise();
+                        let (_, bp) = self.ui_bp.tick(nz, 1280.0 - 780.0 * (t / 0.18), sr, 0.28);
+                        mono = (soft_tri(v.ph1) * 0.64 + bp * 0.34) * env * 0.080;
+                        r_amt = 0.22;
+                    }
+                }
+                UiSound::ToggleOn => {
+                    if t > 0.21 { done = true; }
+                    else {
+                        let e1 = (t / 0.004).min(1.0) * (-t * 26.0).exp();
+                        v.ph1 = (v.ph1 + 440.0 * k * dt).fract();
+                        let mut s = (v.ph1 * tau).sin() * e1 * 0.62;
+                        if t > 0.052 {
+                            let t2 = t - 0.052;
+                            let e2 = (t2 / 0.004).min(1.0) * (-t2 * 20.0).exp();
+                            v.ph2 = (v.ph2 + 659.25 * k * dt).fract();
+                            s += (v.ph2 * tau).sin() * e2 * 0.68;
+                        }
+                        mono = s * 0.095;
+                        r_amt = 0.22;
+                    }
+                }
+                UiSound::ToggleOff => {
+                    if t > 0.20 { done = true; }
+                    else {
+                        let e1 = (t / 0.004).min(1.0) * (-t * 28.0).exp();
+                        v.ph1 = (v.ph1 + 523.25 * k * dt).fract();
+                        let mut s = (v.ph1 * tau).sin() * e1 * 0.58;
+                        if t > 0.048 {
+                            let t2 = t - 0.048;
+                            let e2 = (t2 / 0.004).min(1.0) * (-t2 * 22.0).exp();
+                            v.ph2 = (v.ph2 + 349.23 * k * dt).fract();
+                            s += (v.ph2 * tau).sin() * e2 * 0.62;
+                        }
+                        mono = s * 0.088;
+                        r_amt = 0.20;
+                    }
+                }
+                UiSound::WorldSwitch => {
+                    if t > 0.42 { done = true; }
+                    else {
+                        let e_sub = (t / 0.018).min(1.0) * (-t * 7.8).exp();
+                        let f_sub = 55.0 + 38.0 * (-t * 14.0).exp();
+                        v.ph1 = (v.ph1 + f_sub * dt).fract();
+                        let e_ch = (t / 0.016).min(1.0) * (-t * 10.5).exp();
+                        v.ph2 = (v.ph2 + 293.66 * k * dt).fract();
+                        v.ph3 = (v.ph3 + 440.00 * k * dt).fract();
+                        let nz = self.ui_noise();
+                        let (_, bp) = self.ui_bp.tick(nz, 380.0 + 1320.0 * (-t * 8.0).exp(), sr, 0.36);
+                        mono = ((v.ph1 * tau).sin() * e_sub * 0.68
+                            + ((v.ph2 * tau).sin() * 0.42 + (v.ph3 * tau).sin() * 0.34) * e_ch
+                            + bp * e_ch * 0.22) * 0.12;
+                        r_amt = 0.38;
+                    }
+                }
+                UiSound::Shutter => {
+                    if t > 0.16 { done = true; }
+                    else {
+                        let nz = self.ui_noise();
+                        let (_, bp) = self.ui_bp.tick(nz, 1850.0, sr, 0.22);
+                        let clk = bp * (-t * 125.0).exp() * 0.78;
+                        let clk2 = if t > 0.028 { self.ui_noise() * (-(t - 0.028) * 195.0).exp() * 0.26 } else { 0.0 };
+                        let ch_e = if t > 0.036 { ((t - 0.036) / 0.005).min(1.0) * (-(t - 0.036) * 24.0).exp() } else { 0.0 };
+                        v.ph1 = (v.ph1 + 1318.5 * dt).fract();
+                        mono = (clk + clk2 + (v.ph1 * tau).sin() * ch_e * 0.34) * 0.12;
+                        r_amt = 0.20;
+                    }
+                }
+                UiSound::Confirm => {
+                    if t > 0.36 { done = true; }
+                    else {
+                        let mut s = 0.0_f32;
+                        let e1 = (t / 0.005).min(1.0) * (-t * 15.0).exp();
+                        v.ph1 = (v.ph1 + 440.00 * k * dt).fract();
+                        s += (v.ph1 * tau).sin() * e1 * 0.52;
+                        if t > 0.058 {
+                            let t2 = t - 0.058;
+                            let e2 = (t2 / 0.005).min(1.0) * (-t2 * 14.0).exp();
+                            v.ph2 = (v.ph2 + 554.37 * k * dt).fract();
+                            s += (v.ph2 * tau).sin() * e2 * 0.52;
+                        }
+                        if t > 0.116 {
+                            let t3 = t - 0.116;
+                            let e3 = (t3 / 0.005).min(1.0) * (-t3 * 11.5).exp();
+                            v.ph3 = (v.ph3 + 659.25 * k * dt).fract();
+                            s += (v.ph3 * tau).sin() * e3 * 0.58;
+                        }
+                        mono = s * 0.098;
+                        r_amt = 0.30;
+                    }
+                }
+                UiSound::Error => {
+                    if t > 0.20 { done = true; }
+                    else {
+                        let env = (t / 0.005).min(1.0) * (-t * 19.0).exp();
+                        let f = 132.0 + 52.0 * (-t * 18.0).exp();
+                        v.ph1 = (v.ph1 + f * dt).fract();
+                        v.ph2 = (v.ph2 + f * 1.189 * dt).fract();
+                        mono = (soft_tri(v.ph1) * 0.68 + (v.ph2 * tau).sin() * 0.30) * env * 0.105;
+                        r_amt = 0.16;
+                    }
+                }
+            }
+
+            if done {
+                v.active = false;
+            } else {
+                let ang = (v.pan + 1.0) * std::f32::consts::FRAC_PI_4;
+                l += mono * ang.cos();
+                r += mono * ang.sin();
+                rev += mono * r_amt;
+            }
+            self.ui_voices[i] = v;
+        }
+        (l, r, rev)
     }
 
     #[inline]
@@ -417,12 +689,14 @@ impl AudioEngine {
     pub fn new() -> Self {
         let shared = Arc::new(Mutex::new(SynthShared {
             enabled: false,
+            ui_sfx_enabled: true,
             mood_idx: 0,
             key_ratio: 1.0,
             volume: 0.62,
             time_dilation: 1.0,
             warp_trigger: false,
             ping_trigger: false,
+            ui_queue: Vec::with_capacity(12),
             seq: SeqSnapshot {
                 playing: false,
                 bpm: 112.0,
@@ -436,7 +710,8 @@ impl AudioEngine {
 
         let needs_reconnect = Arc::new(AtomicBool::new(false));
         let stream = Self::try_open_stream(Arc::clone(&shared), Arc::clone(&needs_reconnect));
-        Self { shared, needs_reconnect, stream }
+        let past = Instant::now() - std::time::Duration::from_secs(1);
+        Self { shared, needs_reconnect, stream, last_hover: Mutex::new(past), last_slider: Mutex::new(past) }
     }
 
     pub fn poll_reconnect(&mut self) {
@@ -457,13 +732,17 @@ impl AudioEngine {
         let stream = device.build_output_stream(
             stream_cfg,
             move |data: &mut [f32], _| {
-                let (enabled, mood_idx, key_r, vol, tau, warp, ping, seq_playing, seq_bpm, seq_pat) = {
+                let (enabled, ui_sfx_on, mood_idx, key_r, vol, tau, warp, ping, seq_playing, seq_bpm, seq_pat) = {
                     if let Ok(mut s) = shared.try_lock() {
                         let w = s.warp_trigger;
                         let p = s.ping_trigger;
                         s.warp_trigger = false;
                         s.ping_trigger = false;
-                        (s.enabled, s.mood_idx, s.key_ratio, s.volume, s.time_dilation, w, p, s.seq.playing, s.seq.bpm, s.seq.pattern)
+                        let kr = s.key_ratio;
+                        for (uk, upan) in s.ui_queue.drain(..) {
+                            dsp.spawn_ui(uk, upan, kr);
+                        }
+                        (s.enabled, s.ui_sfx_enabled, s.mood_idx, s.key_ratio, s.volume, s.time_dilation, w, p, s.seq.playing, s.seq.bpm, s.seq.pattern)
                     } else {
                         return;
                     }
@@ -484,7 +763,8 @@ impl AudioEngine {
                     dsp.sm_vol += (vol - dsp.sm_vol) * param_k;
                     dsp.sm_key += (key_r - dsp.sm_key) * (dt * 2.5).min(0.01);
 
-                    let active_tail = dsp.sm_en > 0.0005 || seq_playing || dsp.warp_env > 0.001 || dsp.ping_active;
+                    let ui_active = dsp.ui_voices.iter().any(|v| v.active);
+                    let active_tail = dsp.sm_en > 0.0005 || seq_playing || dsp.warp_env > 0.001 || dsp.ping_active || ui_active;
                     if !active_tail {
                         for sample in frame.iter_mut() { *sample = 0.0; }
                         continue;
@@ -675,6 +955,14 @@ impl AudioEngine {
                         }
                     }
 
+                    // Polyphonic glass-haptic UI sound foley (works even when ambient drone is off!)
+                    if ui_sfx_on {
+                        let (ul, ur, urev) = dsp.tick_ui_voices(dt);
+                        dry_l += ul;
+                        dry_r += ur;
+                        rev_send += urev;
+                    }
+
                     // Lush Freeverb-style stereo cathedral reverb (4 damped combs + 2 allpasses per ear)
                     let mut rl = 0.0_f32;
                     let mut rr = 0.0_f32;
@@ -755,7 +1043,34 @@ impl AudioEngine {
 
     pub fn play_probe_ping(&self) {
         if let Ok(mut s) = self.shared.lock() {
-            if s.enabled { s.ping_trigger = true; }
+            if s.enabled || s.ui_sfx_enabled { s.ping_trigger = true; }
+        }
+    }
+
+    pub fn set_ui_sfx_enabled(&self, on: bool) {
+        if let Ok(mut s) = self.shared.lock() {
+            s.ui_sfx_enabled = on;
+        }
+    }
+
+    pub fn play_ui(&self, kind: UiSound, pan: f32) {
+        // Rate-limit rapid hover / slider detent events so sweeping never buzzes
+        if kind == UiSound::Hover {
+            if let Ok(mut last) = self.last_hover.lock() {
+                if last.elapsed().as_millis() < 48 { return; }
+                *last = Instant::now();
+            }
+        } else if kind == UiSound::SliderTick {
+            if let Ok(mut last) = self.last_slider.lock() {
+                if last.elapsed().as_millis() < 55 { return; }
+                *last = Instant::now();
+            }
+        }
+        if let Ok(mut s) = self.shared.lock() {
+            if !s.ui_sfx_enabled { return; }
+            if s.ui_queue.len() < 12 {
+                s.ui_queue.push((kind, pan));
+            }
         }
     }
 

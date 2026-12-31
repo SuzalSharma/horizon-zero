@@ -86,8 +86,19 @@ fn agxFilmPunchy(val_in: vec3<f32>) -> vec3<f32> {
     return clamp(v, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
-fn sampleFXAACAS(uv: vec2<f32>, texel: vec2<f32>, sharp: f32) -> vec3<f32> {
+fn sampleFXAACAS(uv: vec2<f32>, texel: vec2<f32>, sharp: f32, useFxaa: bool) -> vec3<f32> {
     let c  = textureSample(t_a, s_lin, uv).rgb;
+    if (!useFxaa) {
+        if (sharp <= 0.01) {
+            return clamp(c, vec3<f32>(0.0), vec3<f32>(18.0));
+        }
+        let n = textureSample(t_a, s_lin, clamp(uv + texel * vec2<f32>(0.0, -1.0), vec2<f32>(0.0), vec2<f32>(1.0))).rgb;
+        let s = textureSample(t_a, s_lin, clamp(uv + texel * vec2<f32>(0.0,  1.0), vec2<f32>(0.0), vec2<f32>(1.0))).rgb;
+        let w = textureSample(t_a, s_lin, clamp(uv + texel * vec2<f32>(-1.0, 0.0), vec2<f32>(0.0), vec2<f32>(1.0))).rgb;
+        let e = textureSample(t_a, s_lin, clamp(uv + texel * vec2<f32>( 1.0, 0.0), vec2<f32>(0.0), vec2<f32>(1.0))).rgb;
+        let k = -0.14 * sharp;
+        return clamp((c + (n + s + w + e) * k) / max(1.0 + 4.0 * k, 0.2), vec3<f32>(0.0), vec3<f32>(18.0));
+    }
     let nw = textureSample(t_a, s_lin, clamp(uv + texel * vec2<f32>(-1.0, -1.0), vec2<f32>(0.0), vec2<f32>(1.0))).rgb;
     let ne = textureSample(t_a, s_lin, clamp(uv + texel * vec2<f32>( 1.0, -1.0), vec2<f32>(0.0), vec2<f32>(1.0))).rgb;
     let sw = textureSample(t_a, s_lin, clamp(uv + texel * vec2<f32>(-1.0,  1.0), vec2<f32>(0.0), vec2<f32>(1.0))).rgb;
@@ -207,6 +218,7 @@ fn fs_composite(in: VsOut) -> @location(0) vec4<f32> {
     let flareStrength = P.params1.y;
     let sharpness = clamp(P.params1.z, 0.0, 1.0);
     let flash = P.params1.w;
+    let useFxaa = P.params2.z > 0.5;
 
     let texel = 1.0 / res;
     let centered = in.uv - 0.5;
@@ -232,7 +244,7 @@ fn fs_composite(in: VsOut) -> @location(0) vec4<f32> {
         }
         col = acc / 7.425;
     } else {
-        let sharpCenter = sampleFXAACAS(clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)), texel, sharpness);
+        let sharpCenter = sampleFXAACAS(clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)), texel, sharpness, useFxaa);
         if (chroma > 0.02 && r2 > 0.04) {
             col.x = textureSample(t_a, s_lin, clamp(uv + dir * ca, vec2<f32>(0.0), vec2<f32>(1.0))).r * 0.30 + sharpCenter.x * 0.70;
             col.y = sharpCenter.y;
@@ -244,9 +256,11 @@ fn fs_composite(in: VsOut) -> @location(0) vec4<f32> {
 
     let bloom = textureSample(t_b, s_lin, clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0))).rgb;
 
-    // Smooth 7-tap cinema horizontal anamorphic streak (tighter stride eliminates polka-dot ghosts on small emitters!)
+    // Smooth 7-tap cinema horizontal anamorphic streak + JWST 6-blade hexagonal diffraction starburst!
     var streak = vec3<f32>(0.0);
+    var starSpike = vec3<f32>(0.0);
     if (flareStrength > 0.001) {
+        let asp = res.x / max(res.y, 1.0);
         for (var i = -3; i <= 3; i++) {
             let fi = f32(i);
             let w = exp(-abs(fi) * 0.48);
@@ -255,11 +269,24 @@ fn fs_composite(in: VsOut) -> @location(0) vec4<f32> {
             let s1 = max(textureSample(t_b, s_lin, vec2<f32>(clamp(uv.x + fi * 0.012 + 0.006, 0.0, 1.0), uv.y)).rgb - vec3<f32>(0.78), vec3<f32>(0.0));
             streak += (s0 + s1) * 0.5 * w;
         }
-        streak = streak / 4.2 * vec3<f32>(0.45, 0.78, 1.45) * flareStrength * 0.36;
+        streak = streak / 4.2 * vec3<f32>(0.45, 0.78, 1.45) * flareStrength * 0.34;
+
+        // Subtle 6-point hexagonal aperture diffraction spikes around ultra-bright HDR suns/stars
+        let d60a = vec2<f32>(0.5 / asp, 0.8660254);
+        let d60b = vec2<f32>(-0.5 / asp, 0.8660254);
+        for (var j = -2; j <= 2; j++) {
+            if (j == 0) { continue; }
+            let fj = f32(j) * 0.018;
+            let w = exp(-abs(f32(j)) * 0.65);
+            let sa = max(textureSample(t_b, s_lin, clamp(uv + d60a * fj, vec2<f32>(0.0), vec2<f32>(1.0))).rgb - vec3<f32>(1.05), vec3<f32>(0.0));
+            let sb = max(textureSample(t_b, s_lin, clamp(uv + d60b * fj, vec2<f32>(0.0), vec2<f32>(1.0))).rgb - vec3<f32>(1.05), vec3<f32>(0.0));
+            starSpike += (sa + sb) * w;
+        }
+        starSpike = starSpike * vec3<f32>(1.10, 0.96, 0.82) * flareStrength * 0.24;
     }
 
-    // Subtle 35mm cinema red-amber halation around bright specular peaks
-    let halation = max(bloom - vec3<f32>(0.42), vec3<f32>(0.0)) * vec3<f32>(1.25, 0.38, 0.14) * 0.18 * bloomStrength;
+    // Rich 35mm Kodak Vision3 optical halation around bright specular peaks
+    let halation = max(bloom - vec3<f32>(0.36), vec3<f32>(0.0)) * vec3<f32>(1.28, 0.40, 0.14) * 0.22 * bloomStrength;
 
     let ghostUv = clamp(vec2<f32>(1.0) - uv, vec2<f32>(0.0), vec2<f32>(1.0));
     let ghost = max(textureSample(t_b, s_lin, ghostUv).rgb - vec3<f32>(0.62), vec3<f32>(0.0)) * vec3<f32>(0.28, 0.58, 1.15) * 0.045 * flareStrength;
@@ -274,7 +301,7 @@ fn fs_composite(in: VsOut) -> @location(0) vec4<f32> {
     }
 
     let lensDirt = 0.70 + 0.30 * sin(uv.x * 22.0 + uv.y * 15.0) * sin(uv.x * 11.0 - uv.y * 27.0);
-    col += bloom * bloomStrength * (0.48 + 0.08 * lensDirt * flareStrength) + streak + halation + ghost;
+    col += bloom * bloomStrength * (0.48 + 0.08 * lensDirt * flareStrength) + streak + starSpike + halation + ghost;
     col += vec3<f32>(0.82, 0.90, 1.05) * flash * 0.42;
 
     if (bad3(col)) { col = vec3<f32>(0.0); }

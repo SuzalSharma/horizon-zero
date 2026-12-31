@@ -2,6 +2,9 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+fn default_true() -> bool { true }
+fn default_backend() -> String { "dx12".to_string() }
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppSettings {
     pub world_id: String,
@@ -15,10 +18,24 @@ pub struct AppSettings {
     pub quality: u32,
     pub auto_res: bool,
     pub use_taa: bool,
+    #[serde(default = "default_true")]
+    pub fxaa: bool,
+    #[serde(default = "default_true")]
+    pub vsync: bool,
+    #[serde(default = "default_backend")]
+    pub graphics_backend: String,
     pub show_particles: bool,
     pub volume: f32,
+    #[serde(default = "default_true")]
+    pub ui_sfx_enabled: bool,
     pub audio_key: String,
+    #[serde(default = "default_one")]
+    pub zoom_sensitivity: f32,
+    #[serde(default = "default_true")]
+    pub zoom_to_cursor: bool,
 }
+
+fn default_one() -> f32 { 1.0 }
 
 impl Default for AppSettings {
     fn default() -> Self {
@@ -34,9 +51,15 @@ impl Default for AppSettings {
             quality: 2,
             auto_res: true,
             use_taa: true,
+            fxaa: true,
+            vsync: true,
+            graphics_backend: "dx12".to_string(),
             show_particles: true,
             volume: 0.58,
+            ui_sfx_enabled: true,
             audio_key: "dmin".to_string(),
+            zoom_sensitivity: 1.0,
+            zoom_to_cursor: true,
         }
     }
 }
@@ -160,6 +183,23 @@ pub struct AppState {
     pub shader_editor_text: String,
     pub shader_error: Option<String>,
     pub fps_history: Vec<f32>,
+    pub last_hover_id: Option<u64>,
+    pub atlas_search: String,
+    pub solar_focus: Option<usize>,
+    pub zoom_menu_open: bool,
+    pub menu_open: bool,
+    pub telemetry_open: bool,
+    pub hovered_solar_body: Option<usize>,
+    pub inspected_solar_body: Option<usize>,
+    pub inspect_world_card: bool,
+    pub home_open: bool,
+    pub settings_open: bool,
+    pub settings_tab: u8,
+    pub home_logo_tex: Option<egui::TextureHandle>,
+    pub shaders_done: usize,
+    pub shaders_total: usize,
+    pub current_world_ready: bool,
+    pub warming_label: String,
 }
 
 impl AppState {
@@ -171,7 +211,7 @@ impl AppState {
             time_scale: 1.0,
             paused: false,
             show_grid: false,
-            show_probes: true,
+            show_probes: false,
             hud_hidden: false,
             cinema_bars: false,
             director_mode: false,
@@ -195,6 +235,23 @@ impl AppState {
             shader_editor_text: String::new(),
             shader_error: None,
             fps_history: Vec::with_capacity(64),
+            last_hover_id: None,
+            atlas_search: String::new(),
+            solar_focus: None,
+            zoom_menu_open: false,
+            menu_open: false,
+            telemetry_open: false,
+            hovered_solar_body: None,
+            inspected_solar_body: None,
+            inspect_world_card: false,
+            home_open: true,
+            settings_open: false,
+            settings_tab: 0,
+            home_logo_tex: None,
+            shaders_done: 0,
+            shaders_total: 33,
+            current_world_ready: false,
+            warming_label: String::new(),
         }
     }
 

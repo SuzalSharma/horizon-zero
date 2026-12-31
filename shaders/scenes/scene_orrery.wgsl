@@ -115,8 +115,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let env = envReflection(reflect(rd, n), vec3<f32>(1.55, 1.08, 0.50), vec3<f32>(0.38, 0.76, 1.35));
 
         if (matId == 2.0) {
-            let pulse = 0.80 + 0.20 * ridgedFbm3(n * 5.6 + vec3<f32>(t * 0.9));
-            col = vec3<f32>(2.25, 1.28, 0.38) * pulse + vec3<f32>(1.5, 0.48, 0.12) * fres * 1.4;
+            var sn = n;
+            let sr = rot2(t * 0.14) * sn.xz;
+            sn.x = sr.x; sn.z = sr.y;
+            col = solarPhotosphere(sn, t * 1.4, 1.1) * mix(vec3<f32>(0.65, 0.25, 0.08), vec3<f32>(1.25, 1.05, 0.88), pow(max(dot(n, -rd), 0.0), 0.55));
+            col += vec3<f32>(1.8, 0.52, 0.10) * fres * 1.25;
         } else if (matId == 0.0) {
             let engrave = 0.78 + 0.22 * sin(atan2(p.z, p.x) * 72.0 + p.y * 18.0);
             let brass = vec3<f32>(0.94, 0.66, 0.26) * brassHeat * engrave;
@@ -131,14 +134,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             col += pbrDirect(n, -rd, lKey, vec3<f32>(1.1, 1.25, 1.5), steel, 0.92, rough) * ao;
             col += pbrIBL(n, -rd, steel, 0.92, rough, env * 0.78, vec3<f32>(0.02), ao);
         } else {
-            let swirl = fbm3Fast(p * 4.5 + vec3<f32>(matId * 3.1));
-            let gem = select(
-                select(mix(vec3<f32>(0.06, 0.58, 0.42), vec3<f32>(0.32, 1.15, 0.78), swirl), mix(vec3<f32>(0.82, 0.16, 0.24), vec3<f32>(1.25, 0.58, 0.32), swirl), matId == 4.0),
-                mix(vec3<f32>(0.06, 0.32, 0.95), vec3<f32>(0.32, 0.78, 1.35), swirl),
+            let wuv = equirectUV(n);
+            let pAlb = select(
+                select(textureSampleLevel(t_saturn, s_tex, wuv, 0.0).rgb, textureSampleLevel(t_mars, s_tex, wuv, 0.0).rgb, matId == 4.0),
+                textureSampleLevel(t_earth_day, s_tex, wuv, 0.0).rgb,
                 matId == 3.0
-            );
-            col = pbrDirect(n, -rd, lSun, sunCol * 2.2, gem, 0.08, 0.14) * ao;
-            col += pbrIBL(n, -rd, gem, 0.12, 0.12, env * 0.68, gem * 0.10, ao);
+            ) * 1.22;
+            col = pbrDirect(n, -rd, lSun, sunCol * 2.4, pAlb, 0.04, 0.28) * ao;
+            col += pbrIBL(n, -rd, pAlb, 0.04, 0.28, env * 0.35, pAlb * 0.14, ao);
+            col += vec3<f32>(0.24, 0.62, 1.35) * fres * step(matId, 3.5) * 0.55;
         }
         col = mix(col, bg, 1.0 - exp(-dist * 0.022));
     }

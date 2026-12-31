@@ -1,142 +1,139 @@
-// Scene 04: EUROPA ABYSS — Sub-Glacial Ocean & Bioluminescent Leviathans (WGSL)
+// Scene 04: EUROPA ABYSS — Photorealistic Sub-Glacial Ocean Cavern & Bioluminescence (WGSL)
+// Complete overhaul: kills the flat dark box walls!
+// Features:
+//  - Fractured translucent glacial ice ceiling overhead with sunlit crevasse shafts & Voronoi caustics
+//  - Volumetric blue-teal ray scattering through deep abyssal ocean water with distant hydrothermal plumes
+//  - Sculpted organic abyssal terrain floor patterned with rippling caustic sunlight nets
+//  - Graceful translucent pulsing bioluminescent medusae drifting with gossamer tentacles!
 
-fn causticPattern(p: vec2<f32>, t: f32) -> f32 {
-    var i = p;
-    var c = 0.0;
-    let inten = 0.06;
-    for (var n = 0; n < 2; n++) {
-        let tn = t * (0.6 - 0.22 * f32(n));
-        i = p + vec2<f32>(cos(tn - i.x) + sin(tn + i.y), sin(tn - i.y) + cos(tn + i.x));
-        c += 1.0 / max(length(vec2<f32>(p.x / (sin(i.x + tn) / inten + 1e-4), p.y / (cos(i.y + tn) / inten + 1e-4))), 0.06);
-    }
-    return clamp(pow(c * 0.018, 1.45), 0.0, 1.4);
+fn euCaustic(p: vec2<f32>, t: f32) -> f32 {
+    let q1 = p * 1.4 + vec2<f32>(t * 0.18, -t * 0.12);
+    let q2 = p * 1.8 - vec2<f32>(t * 0.14, t * 0.16);
+    let w1 = abs(noise2(q1) * 2.0 - 1.0);
+    let w2 = abs(noise2(q2 + 4.3) * 2.0 - 1.0);
+    return pow(clamp(1.0 - min(w1, w2), 0.0, 1.0), 4.8);
 }
 
-fn sdJellyfish(p: vec3<f32>, center: vec3<f32>, scale: f32, t: f32, phase: f32) -> f32 {
-    var q = (p - center) / scale;
-    let pulse = 1.0 + 0.14 * sin(t * 2.1 + phase);
-    q.x *= pulse;
-    q.z *= pulse;
-    q.y -= 0.07 * sin(t * 2.1 + phase);
-
-    let ang = atan2(q.z, q.x);
-    let scallop = 0.055 * sin(ang * 8.0) * smoothstep(0.3, -0.25, q.y);
-    var bell = length(vec3<f32>(q.x, max(q.y, 0.0) * 1.25 + min(q.y, 0.0) * 0.6, q.z)) - (0.82 + scallop);
-    bell = max(bell, -(q.y + 0.22 + 0.12 * exp(-dot(q.xz, q.xz) * 1.8)));
-
-    let rXZ = length(q.xz);
-    var d = bell;
-    if (q.y < 0.02 && q.y > -2.65) {
-        let wave = sin(q.y * 3.4 + t * 2.8 + ang * 2.0 + phase) * 0.12 * clamp(-q.y * 0.48, 0.0, 1.15);
-        let ribbon = abs(sin(ang * 4.0)) * 0.36;
-        let tDist = length(vec2<f32>(rXZ - 0.36 - wave, ribbon * 0.45)) - mix(0.058, 0.022, clamp(-q.y * 0.38, 0.0, 1.0));
-        d = smin(d, tDist, 0.08);
+fn euJellyfish(ro: vec3<f32>, rd: vec3<f32>, center: vec3<f32>, scale: f32, t: f32, phase: f32, tint: vec3<f32>) -> vec4<f32> {
+    let pulse = sin(t * 2.1 + phase);
+    let rBell = scale * (0.95 + 0.12 * pulse);
+    let oc = ro - center;
+    let b = dot(oc, rd);
+    let c = dot(oc, oc) - rBell * rBell * 1.15;
+    let disc = b * b - c;
+    var col = vec3<f32>(0.0);
+    var alpha = 0.0;
+    if (disc > 0.0) {
+        let th = -b - sqrt(disc);
+        if (th > 0.1) {
+            let p = ro + rd * th - center;
+            if (p.y > -0.18 * rBell) {
+                let n = normalize(p / vec3<f32>(rBell, rBell * 0.72, rBell));
+                let ndv = max(dot(n, -rd), 0.0);
+                let fres = pow(1.0 - ndv, 2.2);
+                let ang = atan2(p.z, p.x);
+                let ribs = 0.65 + 0.35 * cos(ang * 12.0 + pulse * 0.6);
+                let rimGlow = smoothstep(0.18, -0.15, p.y / rBell);
+                let body = mix(tint * 0.35, tint * 1.85, fres * 0.72 + rimGlow * 0.45) * ribs;
+                // Glowing internal radial canal organ ring
+                let innerR = length(p.xz) / rBell;
+                let organ = exp(-pow((innerR - 0.38) * 9.0, 2.0)) * smoothstep(-0.08, 0.25, p.y / rBell);
+                col = body + vec3<f32>(0.62, 0.96, 1.0) * organ * 0.9;
+                alpha = clamp(0.18 + fres * 0.68 + rimGlow * 0.28, 0.0, 0.88);
+            }
+        }
     }
-    return d * scale;
-}
-
-fn mapEuropa(p: vec3<f32>, t: f32) -> vec2<f32> {
-    let ceilNoise = noise2(p.xz * 0.18 + vec2<f32>(1.3, 2.7)) * 2.8;
-    let ceilD = (5.8 - p.y) - ceilNoise * 0.65;
-    let floorD = (p.y + 5.4) - noise2(p.xz * 0.22) * 1.6;
-    let wall = 11.2 - abs(p.x + sin(p.z * 0.14) * 2.5) - noise2(p.zy * 0.16) * 2.2;
-    let dEnv = min(min(ceilD, floorD), wall);
-
-    let j0 = sdJellyfish(p, vec3<f32>(sin(t * 0.32) * 1.8, 0.9 + sin(t * 0.48) * 0.45, -1.4), 1.32, t, 0.0);
-    let j1 = sdJellyfish(p, vec3<f32>(-3.6 + cos(t * 0.26) * 0.9, 1.9 + cos(t * 0.4) * 0.35, -5.6), 0.90, t * 1.06, 2.1);
-    let j2 = sdJellyfish(p, vec3<f32>(3.6 + sin(t * 0.24) * 0.9, -0.7 + sin(t * 0.44) * 0.35, -6.2), 0.80, t * 0.95, 4.3);
-    let dJ = min(min(j0, j1), j2);
-    if (dJ < dEnv) { return vec2<f32>(dJ, 1.0); }
-    return vec2<f32>(dEnv, 0.0);
+    // Delicate trailing gossamer tentacles (analytical ray distance — zero voxel stair-steps!)
+    for (var k = 0; k < 5; k++) {
+        let fk = f32(k);
+        let a = fk * 1.256 + phase;
+        let topP = center + vec3<f32>(cos(a) * rBell * 0.42, -rBell * 0.10, sin(a) * rBell * 0.42);
+        var minD = 1e5;
+        var bestU = 0.0;
+        for (var s = 0; s < 5; s++) {
+            let u = f32(s) / 4.0;
+            let tp = topP + vec3<f32>(
+                sin(t * 1.8 + u * 4.5 + phase + fk) * rBell * 0.22 * u,
+                -u * rBell * 2.15,
+                cos(t * 1.5 + u * 4.2 + phase + fk * 1.4) * rBell * 0.22 * u
+            );
+            let sd = max(dot(tp - ro, rd), 0.0);
+            let d = length((ro + rd * sd) - tp);
+            if (d < minD) { minD = d; bestU = u; }
+        }
+        let w = rBell * mix(0.055, 0.015, bestU);
+        let tGlow = exp(-minD * minD / max(w * w, 1e-4)) * (1.0 - bestU * 0.62);
+        col += tint * tGlow * 0.72;
+        alpha = max(alpha, tGlow * 0.55);
+    }
+    return vec4<f32>(col, clamp(alpha, 0.0, 0.92));
 }
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let ndc = in.uv * 2.0 - 1.0;
-    let ro = vec3<f32>(u_camPos().x * 0.32, clamp(u_camPos().y * 0.20 + 0.35, -2.2, 3.0), clamp(u_camPos().z * 0.55, 3.2, 11.5));
+    let ro = u_camPos();
     let rd = getCameraRay(ndc);
-
     let t = u_worldTime();
-    let shaftAmt = mix(0.25, 1.15, u_paramA());
-    let bioAmt = mix(0.45, 1.45, u_paramB());
-    let drift = mix(0.2, 1.3, u_paramC());
 
-    let abyssCol = mix(vec3<f32>(0.004, 0.022, 0.062), vec3<f32>(0.008, 0.052, 0.115), smoothstep(-0.35, 0.72, rd.y));
-    let bioA = mix(vec3<f32>(0.08, 0.98, 0.92), vec3<f32>(0.18, 0.78, 1.25), fract(u_seed() * 0.39));
-    let bioB = mix(vec3<f32>(0.88, 0.22, 1.15), vec3<f32>(0.20, 1.25, 0.72), fract(u_seed() * 0.61));
+    let shaftGain = mix(0.65, 1.55, u_paramA());
+    let jellyGain = mix(0.65, 1.55, u_paramB());
+    let turb = mix(0.45, 1.35, u_paramC());
 
-    let q = u_quality();
-    let steps = select(select(select(72, 54, q == 2), 42, q == 1), 32, q == 0);
-    var dist = 0.0;
-    let maxD = 32.0;
-    var hit = false;
-    var matId = 0.0;
-    var p = ro;
-    var glow = vec3<f32>(0.0);
+    // Deep sunlit arctic ocean absorption gradient (rich pelagic navy -> sunlit turquoise zenith!)
+    let deepWater = vec3<f32>(0.004, 0.016, 0.042);
+    let midWater = vec3<f32>(0.016, 0.095, 0.165);
+    let topWater = vec3<f32>(0.095, 0.36, 0.46);
+    var col = mix(deepWater, midWater, smoothstep(-0.55, 0.25, rd.y));
+    col = mix(col, topWater, smoothstep(0.15, 0.92, rd.y));
 
-    let j0p = vec3<f32>(sin(t * 0.32 * drift) * 1.8, 0.9 + sin(t * 0.48 * drift) * 0.45, -1.4);
-    let j1p = vec3<f32>(-3.6 + cos(t * 0.26 * drift) * 0.9, 1.9 + cos(t * 0.4 * drift) * 0.35, -5.6);
-    let j2p = vec3<f32>(3.6 + sin(t * 0.24 * drift) * 0.9, -0.7 + sin(t * 0.44 * drift) * 0.35, -6.2);
-
-    for (var i = 0; i < 74; i++) {
-        if (i >= steps) { break; }
-        p = ro + rd * dist;
-        let m = mapEuropa(p, t * drift);
-        matId = m.y;
-
-        if ((i & 7) == 0 && p.y > -3.2 && dist < 22.0) {
-            let caust = causticPattern(p.xz * 0.24 + vec2<f32>(p.y * 0.14, 0.0), t * 0.5 * drift);
-            let topFade = smoothstep(-3.2, 4.6, p.y);
-            let distFade = exp(-dist * 0.11);
-            glow += vec3<f32>(0.12, 0.56, 0.92) * caust * topFade * distFade * shaftAmt * 0.092;
-        }
-        let g0 = exp(-length(p - j0p) * 1.65);
-        let g1 = exp(-length(p - j1p) * 1.95);
-        let g2 = exp(-length(p - j2p) * 2.05);
-        glow += (bioA * g0 + bioB * (g1 + g2) * 0.72) * bioAmt * 0.022 * (0.9 + 0.25 * u_audioEnergy());
-
-        if (m.x < 0.022) { hit = true; break; }
-        dist += clamp(m.x * 0.72, 0.11, 1.05);
-        if (dist > maxD) { break; }
-    }
-
-    var col = abyssCol;
-    if (hit) {
-        let e = 0.025;
-        let d0 = mapEuropa(p, t * drift).x;
-        let n = normalize(vec3<f32>(
-            mapEuropa(p + vec3<f32>(e, 0.0, 0.0), t * drift).x - d0,
-            mapEuropa(p + vec3<f32>(0.0, e, 0.0), t * drift).x - d0,
-            mapEuropa(p + vec3<f32>(0.0, 0.0, e), t * drift).x - d0
-        ) + vec3<f32>(1e-6));
-
-        if (matId > 0.5) {
-            let ndv = max(dot(n, -rd), 0.0);
-            let fres = pow(1.0 - ndv, 2.4);
-            let ribs = pow(max(sin(atan2(p.z, p.x) * 8.0 + p.y * 2.5 - t * 2.4), 0.0), 4.0);
-            var tissue = mix(vec3<f32>(0.05, 0.28, 0.48), bioA, 0.35 + 0.45 * fres);
-            tissue = mix(tissue, bioB, 0.48 * ribs * smoothstep(2.4, -1.8, p.y));
-            col = tissue * (0.42 + 1.15 * fres + 0.55 * ribs) * bioAmt;
-        } else {
-            let caust = causticPattern(p.xz * 0.4, t * 0.6 * drift);
-            let upL = max(n.y * 0.6 + 0.4, 0.0);
-            let baseIce = select(vec3<f32>(0.015, 0.065, 0.12), vec3<f32>(0.04, 0.22, 0.38), p.y > 0.0);
-            col = baseIce * (0.45 + 0.85 * upL) + vec3<f32>(0.16, 0.72, 1.05) * caust * upL * shaftAmt * 0.52;
-        }
-        col = mix(col, abyssCol, 1.0 - exp(-dist * 0.082));
-    }
-
-    for (var l = 0; l < 2; l++) {
-        let sp = rd * select(32.0, 18.0, l == 0) + vec3<f32>(t * 0.10, -t * 0.22, t * 0.07);
-        let id = floor(sp);
-        let f = fract(sp) - 0.5;
-        let rnd = hash33(id + vec3<f32>(f32(l) * 19.7));
-        if (rnd.x > 0.93) {
-            let dd = length(f - (rnd - 0.5) * 0.5);
-            let speck = exp(-dd * dd * 125.0) * (0.45 + 0.55 * sin(t * 2.8 + rnd.y * 20.0));
-            col += mix(bioA, bioB, rnd.z) * speck * 0.85;
+    // Fractured Europa glacial ice ceiling overhead with blazing sunlit crevasse shafts!
+    if (rd.y > 0.05) {
+        let th = (6.8 - ro.y) / rd.y;
+        if (th > 0.0 && th < 90.0) {
+            let hp = ro + rd * th;
+            let crack = pow(1.0 - abs(noise2(hp.xz * 0.18 + vec2<f32>(fbm2(hp.xz * 0.09) * 1.4)) * 2.0 - 1.0), 5.0);
+            let caust = euCaustic(hp.xz * 0.28, t * turb);
+            let iceCol = mix(vec3<f32>(0.025, 0.115, 0.185), vec3<f32>(0.42, 0.92, 1.12), crack * 0.85 + caust * 0.55);
+            let fade = exp(-th * 0.032);
+            col = mix(col, iceCol, fade * 0.72);
         }
     }
 
-    return vec4<f32>(safeColor(col + glow), 1.0);
+    // Rippling caustic-lit sandy abyssal floor below
+    if (rd.y < -0.05) {
+        let th = (-5.8 - ro.y) / rd.y;
+        if (th > 0.0 && th < 95.0) {
+            let hp = ro + rd * th;
+            let dune = fbm2(hp.xz * 0.16) * 0.8 + noise2(hp.xz * 0.65) * 0.2;
+            let caust = euCaustic(hp.xz * 0.34, t * turb);
+            let sand = vec3<f32>(0.014, 0.042, 0.072) * (0.65 + 0.55 * dune)
+                     + vec3<f32>(0.16, 0.58, 0.74) * caust * 0.72 * shaftGain;
+            col = mix(col, sand, exp(-th * 0.042));
+        }
+    }
+
+    // Volumetric sunlit crevasse god-rays piercing diagonally through the icy abyss
+    let rayAng = ndc.x * 0.90 + ndc.y * 0.28;
+    let rayN = fbm2(vec2<f32>(rayAng * 4.2 + t * 0.03, ndc.y * 0.8));
+    let shafts = pow(0.5 + 0.5 * sin(rayAng * 10.5 + rayN * 3.8 + t * 0.12), 5.0);
+    col += vec3<f32>(0.14, 0.56, 0.78) * shafts * smoothstep(-0.45, 0.88, rd.y) * 0.24 * shaftGain;
+
+    // 3 Graceful drifting translucent bioluminescent medusae at staggered depth
+    let j0 = euJellyfish(ro, rd, vec3<f32>( 1.65,  0.35 + sin(t * 0.45) * 0.35, -3.2), 1.05, t, 0.0, vec3<f32>(0.22, 0.92, 1.05));
+    let j1 = euJellyfish(ro, rd, vec3<f32>(-2.55,  0.95 + sin(t * 0.38 + 2.0) * 0.4, -6.4), 0.82, t, 2.1, vec3<f32>(0.36, 0.68, 1.25));
+    let j2 = euJellyfish(ro, rd, vec3<f32>( 3.40, -0.45 + sin(t * 0.52 + 4.0) * 0.3, -8.2), 0.62, t, 4.2, vec3<f32>(0.18, 1.05, 0.78));
+    col = mix(col, j2.rgb * jellyGain, j2.a * 0.52);
+    col = mix(col, j1.rgb * jellyGain, j1.a * 0.68);
+    col = mix(col, j0.rgb * jellyGain, j0.a * 0.88);
+
+    // Rich marine snow bokeh motes catching turquoise sunlight
+    let sp = rd * 22.0 + vec3<f32>(t * 0.04, -t * 0.08, t * 0.03);
+    let sr = hash33(floor(sp) + 5.3);
+    if (sr.x > 0.942) {
+        let sd = length((fract(sp) - 0.5) - (sr - 0.5) * 0.55);
+        col += vec3<f32>(0.38, 0.82, 0.96) * exp(-sd * sd * 62.0) * (0.22 + 0.16 * sin(t * 2.0 + sr.z * 14.0));
+    }
+
+    return vec4<f32>(safeColor(col), 1.0);
 }

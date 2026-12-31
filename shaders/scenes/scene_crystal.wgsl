@@ -1,50 +1,112 @@
-// Scene 14: CRYSTALLINE — Amethyst & Sapphire Geode with 1-Bounce Obsidian Mirror Pool (WGSL)
+// Scene 14: CRYSTALLINE — Smithsonian Macro Amethyst Geode Cavern (WGSL)
+// Complete overhaul: removes horizontal zebra-stripe normal artifacts & goofy floating diamond!
+// Features:
+//  - Razor-faceted transparent hexagonal amethyst & smoky quartz spires with smooth glassy planes
+//  - Secondary internal refraction + Beer-Lambert royal-violet absorption fading to pale milky bases
+//  - Dark mossy chalcedony & vesicular volcanic basalt geode matrix with sparkling quartz druzy micro-glints
+//  - Crisp museum-grade rim/key specular reflections & soft violet caustic bounce across the matrix!
 
-fn sdHexSpire(p: vec3<f32>, h: f32, r: f32) -> f32 {
-    let lenXZ = length(p.xz);
-    let ang = select(0.0, atan2(p.z, p.x), lenXZ > 1e-4);
-    let sector = TAU / 6.0;
-    let hex = cos(floor(0.5 + ang / sector) * sector - ang) * lenXZ;
-    let taper = clamp((h - p.y) / max(h * 0.34, 0.12), 0.0, 1.0);
-    return max(hex - r * mix(0.02, 1.0, taper), max(-p.y, p.y - h)) - 0.018;
+struct CrHit {
+    d: f32,
+    mat: i32, // 0 = basalt/druzy matrix, 1 = royal amethyst, 2 = smoky quartz, 3 = clear quartz
+    id: f32,
+};
+
+fn sdHexCrystal(p: vec3<f32>, r: f32, h: f32, tipH: f32) -> f32 {
+    // Authentic flat-faceted hexagonal prism + crisp 6-sided pyramidal termination (zero wavy stripes!)
+    let k = vec3<f32>(-0.8660254, 0.5, 0.57735027);
+    var q = abs(p.xz);
+    q -= 2.0 * min(dot(k.xy, q), 0.0) * k.xy;
+    q -= vec2<f32>(clamp(q.x, -k.z * r, k.z * r), r);
+    let dHex = length(q) * sign(q.y);
+
+    // Linear cone taper for sharp crisp pyramidal crystal point (6 clean facets!)
+    let tFrac = max((p.y - (h - tipH)) / max(tipH, 0.05), 0.0);
+    let rTap = max(r * (1.0 - tFrac), 0.002);
+    var qt = abs(p.xz);
+    qt -= 2.0 * min(dot(k.xy, qt), 0.0) * k.xy;
+    qt -= vec2<f32>(clamp(qt.x, -k.z * rTap, k.z * rTap), rTap);
+    let dPyr = length(qt) * sign(qt.y) * 0.78; // lipschitz margin for sharp angled facets
+
+    let dBody = select(dHex, max(dHex, dPyr), p.y > h - tipH);
+    let dCap = max(p.y - h, -p.y);
+    return max(dBody, dCap) - 0.008; // microscopic chamfer catches razor studio highlights!
 }
 
-fn mapGeode(p: vec3<f32>, t: f32, spireScale: f32) -> vec2<f32> {
-    var res = vec2<f32>(p.y + 2.55, 0.0);
+fn crRotXZ(p: vec3<f32>, a: f32) -> vec3<f32> {
+    let c = cos(a); let s = sin(a);
+    return vec3<f32>(p.x * c - p.z * s, p.y, p.x * s + p.z * c);
+}
 
-    let coreC = vec3<f32>(0.0, 0.72 + sin(t * 0.85) * 0.24, 0.0);
-    var q = p - coreC;
-    let qxz = rot2(t * 0.48) * q.xz;
-    q.x = qxz.x; q.z = qxz.y;
-    let qxy = rot2(t * 0.28 + 0.35) * q.xy;
-    q.x = qxy.x; q.y = qxy.y;
-    let aq = abs(q);
-    let dOcta = (aq.x + aq.y + aq.z - 1.08) * 0.577;
-    if (dOcta < res.x) { res = vec2<f32>(dOcta, 2.0); }
+fn crTilt(p: vec3<f32>, ax: f32, az: f32) -> vec3<f32> {
+    let cx = cos(ax); let sx = sin(ax);
+    let q = vec3<f32>(p.x, p.y * cx - p.z * sx, p.y * sx + p.z * cx);
+    let cz = cos(az); let sz = sin(az);
+    return vec3<f32>(q.x * cz - q.y * sz, q.x * sz + q.y * cz, q.z);
+}
 
-    let rXZ = length(p.xz);
-    let ang = select(0.0, atan2(p.z, p.x), rXZ > 1e-4);
-    let sec6 = TAU / 6.0;
-    let id6 = floor(ang / sec6 + 0.5);
-    let a6 = ang - id6 * sec6;
-    var sp1 = vec3<f32>(cos(a6) * rXZ - 2.95, p.y + 2.55, sin(a6) * rXZ);
-    let s1xy = rot2(-0.26) * sp1.xy;
-    sp1.x = s1xy.x; sp1.y = s1xy.y;
-    let h1 = (3.85 + 0.85 * sin(id6 * 2.1 + u_seed())) * spireScale;
-    let d1 = sdHexSpire(sp1, h1, 0.58);
-    if (d1 < res.x) { res = vec2<f32>(d1, 1.0 + 0.5 * step(0.5, fract(abs(id6) * 0.5))); }
+fn mapGeode(p: vec3<f32>, hScale: f32) -> CrHit {
+    // Organic vesicular basalt geode bed with stepped rock mound holding the crystal nest
+    let r2 = dot(p.xz, p.xz);
+    let mound = exp(-r2 * 0.14) * 0.85;
+    let rimBowl = min(max(r2 - 6.5, 0.0) * 0.025, 1.8);
+    let rock = fbm2(p.xz * 0.65) * 0.42 + noise2(p.xz * 2.1) * 0.16;
+    let dFloor = p.y - (-1.65 + mound + rimBowl + rock * 0.62);
+    var best = CrHit(dFloor, 0, 0.0);
 
-    let ang2 = ang + sec6 * 0.5;
-    let id2 = floor(ang2 / sec6 + 0.5);
-    let a2 = ang2 - id2 * sec6;
-    var sp2 = vec3<f32>(cos(a2) * rXZ - 4.35, p.y + 2.55, sin(a2) * rXZ);
-    let s2xy = rot2(-0.38) * sp2.xy;
-    sp2.x = s2xy.x; sp2.y = s2xy.y;
-    let h2 = (2.35 + 0.65 * cos(id2 * 1.9 + u_seed() * 0.7)) * spireScale;
-    let d2 = sdHexSpire(sp2, h2, 0.44);
-    if (d2 < res.x) { res = vec2<f32>(d2, 1.5 - 0.5 * step(0.5, fract(abs(id2) * 0.5))); }
+    // Fast bounding sphere early-out skips all 14 hex prism SDFs for sky/background floor rays (~4x faster!)
+    let cSphere = length(p - vec3<f32>(0.0, 0.45, 0.0)) - 3.95 * max(hScale, 1.0);
+    if (cSphere > 0.35) {
+        best.d = min(best.d, cSphere);
+        return best;
+    }
 
-    return res;
+    // 14 naturally clustered hexagonal amethyst, smoky & clear quartz points radiating out of basalt
+    let pos = array<vec3<f32>, 14>(
+        vec3<f32>( 0.00, -1.18,  0.00),
+        vec3<f32>( 0.82, -1.18,  0.34),
+        vec3<f32>(-0.92, -1.16,  0.38),
+        vec3<f32>( 0.36, -1.20, -0.88),
+        vec3<f32>(-0.52, -1.22, -0.84),
+        vec3<f32>( 1.56, -1.24, -0.45),
+        vec3<f32>(-1.62, -1.20, -0.35),
+        vec3<f32>( 0.72, -1.24,  1.26),
+        vec3<f32>(-0.78, -1.22,  1.18),
+        vec3<f32>( 1.98, -1.32,  0.74),
+        vec3<f32>(-2.02, -1.32,  0.72),
+        vec3<f32>( 0.12, -1.25,  1.72),
+        vec3<f32>(-1.24, -1.30, -1.42),
+        vec3<f32>( 1.22, -1.32, -1.38)
+    );
+    let rads = array<f32, 14>(0.48, 0.36, 0.40, 0.34, 0.28, 0.42, 0.38, 0.26, 0.30, 0.34, 0.32, 0.22, 0.28, 0.26);
+    let hs   = array<f32, 14>(3.75, 2.85, 3.20, 2.65, 2.35, 3.45, 3.05, 2.05, 2.25, 2.35, 2.20, 1.55, 2.05, 1.90);
+    let tips = array<f32, 14>(1.05, 0.85, 0.92, 0.82, 0.72, 0.98, 0.88, 0.65, 0.70, 0.72, 0.68, 0.52, 0.65, 0.62);
+    let ax   = array<f32, 14>( 0.05, -0.18, -0.22,  0.34,  0.30,  0.22,  0.18, -0.38, -0.34, -0.22, -0.20, -0.48,  0.42,  0.44);
+    let az   = array<f32, 14>( 0.02,  0.34, -0.38,  0.14, -0.20,  0.50, -0.52,  0.24, -0.26,  0.62, -0.60,  0.04, -0.38,  0.38);
+
+    for (var i = 0; i < 14; i++) {
+        let lp = crRotXZ(crTilt(p - pos[i], ax[i], az[i]), f32(i) * 1.17);
+        let ds = sdHexCrystal(lp, rads[i], hs[i] * hScale, tips[i] * hScale);
+        if (ds < best.d) {
+            let mat = select(select(1, 2, i == 5 || i == 10 || i == 12), 3, i == 4 || i == 11);
+            best = CrHit(ds, mat, f32(i));
+        }
+    }
+    return best;
+}
+
+fn geodeStudioEnv(rd: vec3<f32>, t: f32) -> vec3<f32> {
+    let d = normalize(rd + vec3<f32>(1e-6));
+    let base = mix(vec3<f32>(0.012, 0.008, 0.024), vec3<f32>(0.003, 0.002, 0.006), smoothstep(-0.2, 0.85, d.y));
+    // Soft museum overhead key box + cool sapphire & magenta side rim strips
+    let keyBox = smoothstep(0.86, 0.96, dot(d, normalize(vec3<f32>(0.52, 0.72, 0.45))));
+    let rimL = smoothstep(0.82, 0.95, dot(d, normalize(vec3<f32>(-0.82, 0.34, -0.42))));
+    let rimR = smoothstep(0.84, 0.96, dot(d, normalize(vec3<f32>(0.78, 0.25, -0.58))));
+    let drift = 0.92 + 0.08 * sin(t * 0.6);
+    return base
+        + vec3<f32>(2.4, 2.2, 2.6) * keyBox * 1.15
+        + vec3<f32>(0.58, 0.86, 1.55) * rimL * 0.85 * drift
+        + vec3<f32>(1.35, 0.42, 1.58) * rimR * 0.72;
 }
 
 @fragment
@@ -53,106 +115,104 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let ro = u_camPos();
     let rd = getCameraRay(ndc);
     let t = u_worldTime();
-    let spireScale = mix(0.76, 1.24, u_paramA());
-    let glowAmt = mix(0.58, 1.52, u_paramB());
-    let irid = mix(0.25, 1.25, u_paramC());
 
-    let cAmethyst = mix(vec3<f32>(0.68, 0.12, 1.55), vec3<f32>(0.14, 0.86, 1.42), fract(u_seed() * 0.41));
-    let cSapphire = mix(vec3<f32>(0.08, 0.56, 1.62), vec3<f32>(1.38, 0.18, 0.72), fract(u_seed() * 0.63));
-    let corePos = vec3<f32>(0.0, 0.72 + sin(t * 0.85) * 0.24, 0.0);
+    let hScale = mix(0.75, 1.25, u_paramA());
+    let coreGlow = mix(0.65, 1.55, u_paramB());
+    let iridAmt = mix(0.35, 1.15, u_paramC());
 
-    var bg = mix(vec3<f32>(0.008, 0.004, 0.022), vec3<f32>(0.001, 0.002, 0.009), smoothstep(-0.2, 0.7, rd.y));
-    bg += deepSpaceSky(rd, u_seed() + 0.33) * 0.42;
+    let vig = length(ndc);
+    var col = mix(vec3<f32>(0.024, 0.015, 0.044), vec3<f32>(0.002, 0.002, 0.005), smoothstep(0.0, 1.28, vig));
 
     let q = u_quality();
-    let maxSteps = select(select(76, 62, q == 1), 46, q == 0);
-    var dist = 0.0;
-    var matId = 0.0;
+    let steps = select(select(select(92, 76, q == 2), 60, q == 1), 48, q == 0);
+    var dist = 0.2;
     var hit = false;
+    var ch = CrHit(1e6, 0, 0.0);
     var p = ro;
-    var glow = vec3<f32>(0.0);
-
-    for (var i = 0; i < 78; i++) {
-        if (i >= maxSteps) { break; }
+    for (var i = 0; i < 96; i++) {
+        if (i >= steps) { break; }
         p = ro + rd * dist;
-        let m = mapGeode(p, t, spireScale);
-        let dCore = length(p - corePos);
-        glow += mix(cAmethyst, cSapphire, 0.5 + 0.5 * sin(t * 0.9)) * exp(-dCore * 1.55) * 0.026 * glowAmt;
-        if (m.x < 0.014 * (1.0 + dist * 0.04)) { hit = true; matId = m.y; break; }
-        dist += max(m.x * 0.78, 0.035);
-        if (dist > 28.0) { break; }
+        ch = mapGeode(p, hScale);
+        if (ch.d < 0.0055 * (1.0 + dist * 0.02)) { hit = true; break; }
+        dist += max(ch.d * 0.78, 0.028);
+        if (dist > 34.0) { break; }
     }
 
-    var col = bg;
+    let keyDir = normalize(vec3<f32>(0.58, 0.72, 0.42));
+    let rimDir = normalize(vec3<f32>(-0.78, 0.36, -0.52));
+    let fillDir = normalize(vec3<f32>(0.42, 0.18, -0.88));
+
     if (hit) {
-        let e = 0.018;
-        let d0 = mapGeode(p, t, spireScale).x;
+        let eps = 0.006;
+        let d0 = mapGeode(p, hScale).d;
         let n = normalize(vec3<f32>(
-            mapGeode(p + vec3<f32>(e, 0.0, 0.0), t, spireScale).x - d0,
-            mapGeode(p + vec3<f32>(0.0, e, 0.0), t, spireScale).x - d0,
-            mapGeode(p + vec3<f32>(0.0, 0.0, e), t, spireScale).x - d0
+            mapGeode(p + vec3<f32>(eps, 0.0, 0.0), hScale).d - d0,
+            mapGeode(p + vec3<f32>(0.0, eps, 0.0), hScale).d - d0,
+            mapGeode(p + vec3<f32>(0.0, 0.0, eps), hScale).d - d0
         ) + vec3<f32>(1e-6));
 
-        var ao = 0.0;
-        var wAO = 1.0;
-        for (var j = 1; j <= 4; j++) {
-            let h = 0.10 * f32(j);
-            ao += (h - mapGeode(p + n * h, t, spireScale).x) * wAO;
-            wAO *= 0.62;
-        }
-        ao = clamp(1.0 - ao * 1.45, 0.18, 1.0);
+        let V = -rd;
+        let ndv = max(dot(n, V), 0.0);
+        let fres = 0.045 + 0.955 * pow(max(1.0 - ndv, 0.0), 4.2);
+        let rdir = reflect(rd, n);
 
-        let toCore = corePos - p;
-        let d2Core = max(dot(toCore, toCore), 0.5);
-        let lCore = normalize(toCore + vec3<f32>(1e-6));
-        let lKey = normalize(vec3<f32>(0.65, 0.72, 0.38));
-        let ndv = clamp(dot(n, -rd), 0.0, 1.0);
-        let fres = pow(max(1.0 - ndv, 0.0), 3.0);
-        let env = envReflection(reflect(rd, n), cAmethyst, cSapphire);
+        if (ch.mat == 0) {
+            // Vesicular dark basalt + pale chalcedony crust rim + crisp sparkling druzy micro-quartz!
+            let rDist = length(p.xz);
+            let basaltN = fbm2(p.xz * 3.8) * 0.55 + noise2(p.xz * 14.0) * 0.45;
+            let druzy = smoothstep(0.91, 0.99, noise2(p.xz * 42.0 + vec2<f32>(p.y * 8.0)));
+            let crustRing = exp(-pow(abs(rDist - 2.35) * 1.6, 2.0)) * smoothstep(0.38, 0.76, basaltN);
+            let alb = mix(vec3<f32>(0.022, 0.020, 0.028) * (0.55 + 0.85 * basaltN), vec3<f32>(0.22, 0.24, 0.28), crustRing * 0.65);
 
-        if (matId > 1.8) {
-            let irCol = palette(fres * 1.45 + t * 0.28, vec3<f32>(0.55), vec3<f32>(0.45), vec3<f32>(1.0), vec3<f32>(0.65, 0.35, 0.08));
-            col = mix(cSapphire * 0.55, vec3<f32>(1.65, 1.42, 1.85), 0.35 + fres * 0.58) * (0.48 + 1.45 * fres) * glowAmt;
-            col += pbrDirect(n, -rd, lKey, vec3<f32>(3.4, 3.0, 3.6), cSapphire, 0.24, 0.035) + env * 0.72 + irCol * fres * irid * 0.58;
-        } else if (matId > 0.5) {
-            // Deep translucent jewel crystal shading: organic diagonal inclusions (zero zebra stripes!)
-            let baseC = select(cSapphire * 0.34, cAmethyst * 0.34, matId < 1.25);
-            let inclusion = ridgedFbm3(p * 2.15 + vec3<f32>(0.0, -t * 0.12, u_seed()));
-            let vein = pow(smoothstep(0.38, 0.92, inclusion), 2.2);
-            let inner = pow(clamp(1.0 - smoothstep(-2.4, 2.0, p.y) * 0.72, 0.0, 1.0), 1.9);
-            let edgeGlow = pow(max(1.0 - ndv, 0.0), 3.6);
-            let sssCore = pow(max(dot(-rd, lCore), 0.0), 3.2) * 0.78 + inner * 0.56;
-            let disp = palette(fres * 2.0 + p.y * 0.25 + inclusion * 0.35, vec3<f32>(0.5), vec3<f32>(0.5), vec3<f32>(1.0), vec3<f32>(0.62, 0.32, 0.08));
-            col = pbrDirect(n, -rd, lCore, mix(cAmethyst, cSapphire, 0.5) * (12.8 / d2Core) * glowAmt, baseC * (0.78 + 0.44 * vein), 0.24, 0.022) * ao;
-            col += pbrDirect(n, -rd, lKey, vec3<f32>(3.4, 3.1, 3.8), baseC, 0.24, 0.026) * ao;
-            col += pbrIBL(n, -rd, baseC, 0.38, 0.026, env * 1.48, baseC * 0.12 * inner, ao);
-            col += select(cSapphire, cAmethyst, matId < 1.25) * (edgeGlow * 1.52 + sssCore * 0.46 + vein * inner * 0.55) * glowAmt * ao;
-            col += disp * edgeGlow * irid * 0.42;
+            // Micro-bump normal for rough matte rock feel
+            let bx = noise2(p.xz * 18.0 + vec2<f32>(0.08, 0.0)) - noise2(p.xz * 18.0);
+            let bz = noise2(p.xz * 18.0 + vec2<f32>(0.0, 0.08)) - noise2(p.xz * 18.0);
+            let rn = normalize(n + vec3<f32>(bx, 0.0, bz) * 1.45);
+            let spec = pbrDirect(rn, V, keyDir, vec3<f32>(2.4, 2.1, 2.6), alb, 0.04, 0.74);
+            let bounce = vec3<f32>(0.34, 0.10, 0.68) * exp(-rDist * 0.65) * 0.42 * coreGlow;
+            let sparkle = druzy * pow(max(dot(reflect(rd, rn), keyDir), 0.0), 56.0) * 1.4;
+            col = spec + alb * vec3<f32>(0.06, 0.05, 0.09) + bounce + vec3<f32>(0.88, 0.72, 1.0) * sparkle;
         } else {
-            let rr = length(p.xz);
-            let micro = noise2(p.xz * 7.5);
-            let fn_n = normalize(n + vec3<f32>((micro - 0.5) * 0.010, 0.0, (micro - 0.5) * 0.010));
-            let rDir = reflect(rd, fn_n);
-            var rCol = envReflection(rDir, cAmethyst, cSapphire) * 0.32;
-            var rDist = 0.06;
-            for (var k = 0; k < 28; k++) {
-                let rp = p + fn_n * 0.04 + rDir * rDist;
-                let rm = mapGeode(rp, t, spireScale);
-                if (rm.x < 0.022) {
-                    let rc = select(select(cSapphire * 0.95, cAmethyst * 0.95, rm.y < 1.25), vec3<f32>(1.52, 1.32, 1.75) * 1.5, rm.y > 1.8);
-                    rCol = rc * exp(-rDist * 0.12);
-                    break;
-                }
-                rDist += max(rm.x * 0.85, 0.07);
-                if (rDist > 12.0) { break; }
-            }
-            let halo = exp(-rr * 0.44) * 0.56;
-            let basalt = vec3<f32>(0.004, 0.004, 0.010);
-            let poolF = 0.28 + 0.68 * pow(max(1.0 - ndv, 0.0), 2.2);
-            col = pbrDirect(fn_n, -rd, lCore, mix(cAmethyst, cSapphire, 0.5) * (7.2 / d2Core) * glowAmt, basalt, 0.10, 0.05) * ao;
-            col += mix(basalt, rCol, poolF * ao) + mix(cAmethyst, cSapphire, 0.5) * halo * glowAmt * 0.24 * ao;
+            // Authentic glossy quartz/amethyst glass: clean smooth crystal facets & Beer-Lambert tip gradient!
+            let tipH = clamp((p.y + 1.15) / (3.4 * hScale), 0.0, 1.0);
+            let phantom = smoothstep(0.30, 0.85, fbm3Fast(p * 1.4 + vec3<f32>(ch.id * 1.3, 0.0, 0.0)));
+            let depthAbs = select(
+                mix(vec3<f32>(0.72, 0.66, 0.84), vec3<f32>(0.22, 0.038, 0.46), smoothstep(0.08, 0.72, tipH)),
+                select(
+                    mix(vec3<f32>(0.22, 0.18, 0.24), vec3<f32>(0.06, 0.05, 0.10), smoothstep(0.10, 0.80, tipH)),
+                    mix(vec3<f32>(0.86, 0.84, 0.92), vec3<f32>(0.54, 0.50, 0.76), smoothstep(0.15, 0.88, tipH)),
+                    ch.mat == 3
+                ),
+                ch.mat == 2
+            );
+
+            // Real glassy refraction into the lit museum studio + subtle internal violet phantom zoning (NO lightning squiggles!)
+            let refrDir = refract(rd, n, 1.0 / 1.544);
+            let refrEnv = geodeStudioEnv(refrDir, t);
+            let beer = exp(-(vec3<f32>(1.0) - depthAbs) * mix(1.05, 2.8, tipH));
+            let sssTint = select(vec3<f32>(0.48, 0.14, 0.92), vec3<f32>(0.32, 0.28, 0.42), ch.mat == 2);
+            let internalLight = refrEnv * beer * (1.25 + 0.65 * coreGlow)
+                              + sssTint * (0.14 + 0.28 * phantom) * (0.35 + 0.65 * (1.0 - tipH)) * coreGlow;
+
+            let refl = geodeStudioEnv(rdir, t);
+            let irid = 0.5 + 0.5 * cos(TAU * (fres * 1.15 + ch.id * 0.13 + vec3<f32>(0.0, 0.33, 0.67)));
+            let specKey = pbrDirect(n, V, keyDir, vec3<f32>(6.8, 6.4, 7.2), vec3<f32>(0.048), 0.0, 0.032);
+            let specRim = pbrDirect(n, V, rimDir, vec3<f32>(3.0, 2.2, 4.0), vec3<f32>(0.048), 0.0, 0.055);
+            let specFill = pbrDirect(n, V, fillDir, vec3<f32>(1.4, 1.8, 3.0), vec3<f32>(0.048), 0.0, 0.075);
+
+            col = mix(internalLight, mix(refl, refl * irid, 0.18 * iridAmt) * 1.35, clamp(fres * 1.25, 0.0, 0.96))
+                + specKey + specRim + specFill;
         }
-        col = mix(col, bg, 1.0 - exp(-dist * 0.042));
+        col = mix(col, vec3<f32>(0.010, 0.006, 0.018), clamp(1.0 - exp(-max(dist - 9.0, 0.0) * 0.045), 0.0, 0.85));
     }
-    return vec4<f32>(safeColor(col + glow), 1.0);
+
+    // Crisp rare backlit mineral dust specks
+    let mp = rd * 22.0 + vec3<f32>(t * 0.025, -t * 0.04, t * 0.015);
+    let mR = hash33(floor(mp) + 9.1);
+    if (mR.x > 0.968) {
+        let md = length((fract(mp) - 0.5) - (mR - 0.5) * 0.55);
+        col += vec3<f32>(0.84, 0.62, 1.0) * exp(-md * md * 110.0) * 0.18;
+    }
+
+    return vec4<f32>(safeColor(col), 1.0);
 }

@@ -21,6 +21,7 @@ pub struct Camera {
     pub up: [f32; 3],
 
     pub dragging: bool,
+    pub panning: bool,
     pub vel_yaw: f32,
     pub vel_pitch: f32,
     pub auto_orbit: bool,
@@ -54,6 +55,7 @@ impl Camera {
             right: [1.0, 0.0, 0.0],
             up: [0.0, 1.0, 0.0],
             dragging: false,
+            panning: false,
             vel_yaw: 0.0,
             vel_pitch: 0.0,
             auto_orbit: true,
@@ -97,10 +99,82 @@ impl Camera {
         self.manual_override_timer = 10.0;
     }
 
-    pub fn zoom(&mut self, delta_y: f32) {
-        let sign = if delta_y > 0.0 { 1.0 } else if delta_y < 0.0 { -1.0 } else { 0.0 };
-        self.t_dist = (self.t_dist * (1.0 + sign * 0.09)).clamp(2.6, 34.0);
-        self.manual_override_timer = 10.0;
+    pub fn pan_delta(&mut self, dx: f32, dy: f32, view_h: f32) {
+        let tan_half = (self.t_fov * std::f32::consts::PI / 360.0).tan();
+        let scale = (self.t_dist * 2.0 * tan_half) / view_h.max(1.0);
+        for k in 0..3 {
+            let next = self.t_target[k] + (-dx * self.right[k] + dy * self.up[k]) * scale;
+            self.t_target[k] = next.clamp(-5000.0, 5000.0);
+        }
+        self.vel_yaw = 0.0;
+        self.vel_pitch = 0.0;
+        self.manual_override_timer = 15.0;
+    }
+
+    pub fn zoom_at_cursor(&mut self, delta_y: f32, cx: f32, cy: f32, view_w: f32, view_h: f32, shift_target: bool, sensitivity: f32) {
+        let old_d = self.t_dist.max(0.005);
+        let factor = (delta_y * 0.16 * sensitivity.clamp(0.25, 3.0)).clamp(-0.68, 0.68).exp();
+        let new_d = (old_d * factor).clamp(0.005, 10000.0);
+        let ratio = new_d / old_d;
+
+        // Exact perspective zoom-to-cursor when unlocked; keeps locked planet centered when focused!
+        if shift_target && view_w > 1.0 && view_h > 1.0 && (ratio - 1.0).abs() > 1e-5 {
+            let ndc_x = (cx / view_w) * 2.0 - 1.0;
+            let ndc_y = 1.0 - (cy / view_h) * 2.0;
+            let aspect = view_w / view_h;
+            let tan_half = (self.t_fov * std::f32::consts::PI / 360.0).tan();
+            let shift_x = old_d * tan_half * aspect * ndc_x;
+            let shift_y = old_d * tan_half * ndc_y;
+            let k = if ratio < 1.0 { 1.0 - ratio } else { (1.0 - ratio) * 0.35 };
+            for i in 0..3 {
+                let offset = self.right[i] * shift_x + self.up[i] * shift_y;
+                self.t_target[i] = (self.t_target[i] + offset * k).clamp(-5000.0, 5000.0);
+            }
+        }
+        self.t_dist = new_d;
+        self.manual_override_timer = 15.0;
+    }
+
+    pub fn zoom_step(&mut self, factor: f32) {
+        self.t_dist = (self.t_dist * factor).clamp(0.005, 10000.0);
+        self.manual_override_timer = 15.0;
+    }
+
+    pub fn set_dist(&mut self, dist: f32) {
+        self.t_dist = dist.clamp(0.005, 10000.0);
+        self.manual_override_timer = 15.0;
+    }
+
+    pub fn recenter_origin(&mut self) {
+        self.t_target = [0.0, 0.0, 0.0];
+        self.vel_yaw = 0.0;
+        self.vel_pitch = 0.0;
+        self.manual_override_timer = 15.0;
+    }
+
+    pub fn level_horizon(&mut self) {
+        self.t_pitch = 0.16;
+        self.vel_pitch = 0.0;
+        self.manual_override_timer = 15.0;
+    }
+
+    pub fn top_down_map(&mut self) {
+        self.t_pitch = 1.32;
+        self.vel_pitch = 0.0;
+        self.manual_override_timer = 15.0;
+    }
+
+    /// World-space ray matching WGSL `getCameraRay()` for exact 3D click-picking.
+    pub fn ray_from_screen(&self, cx: f32, cy: f32, view_w: f32, view_h: f32) -> [f32; 3] {
+        let ndc_x = (cx / view_w.max(1.0)) * 2.0 - 1.0;
+        let ndc_y = 1.0 - (cy / view_h.max(1.0)) * 2.0;
+        let aspect = view_w / view_h.max(1.0);
+        let tan_half = (self.fov * std::f32::consts::PI / 360.0).tan();
+        let dx = self.fwd[0] + self.right[0] * (ndc_x * aspect * tan_half) + self.up[0] * (ndc_y * tan_half);
+        let dy = self.fwd[1] + self.right[1] * (ndc_x * aspect * tan_half) + self.up[1] * (ndc_y * tan_half);
+        let dz = self.fwd[2] + self.right[2] * (ndc_x * aspect * tan_half) + self.up[2] * (ndc_y * tan_half);
+        let l = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-6);
+        [dx / l, dy / l, dz / l]
     }
 
     pub fn recompute_basis(&mut self) {
@@ -142,12 +216,13 @@ impl Camera {
         }
 
         let speed = if self.key_boost { 2.4 } else { 1.0 };
-        if self.key_left { self.t_yaw -= cdt * 1.1 * speed; self.manual_override_timer = 6.0; }
-        if self.key_right { self.t_yaw += cdt * 1.1 * speed; self.manual_override_timer = 6.0; }
-        if self.key_fwd { self.t_dist = (self.t_dist - cdt * 5.2 * speed).max(2.6); self.manual_override_timer = 6.0; }
-        if self.key_back { self.t_dist = (self.t_dist + cdt * 5.2 * speed).min(34.0); self.manual_override_timer = 6.0; }
-        if self.key_down { self.t_pitch = (self.t_pitch - cdt * 0.8 * speed).max(-1.35); self.manual_override_timer = 6.0; }
-        if self.key_up { self.t_pitch = (self.t_pitch + cdt * 0.8 * speed).min(1.35); self.manual_override_timer = 6.0; }
+        let move_d = (self.t_dist * 0.72).max(0.01) * speed;
+        if self.key_left { self.t_yaw -= cdt * 1.1 * speed; self.manual_override_timer = 10.0; }
+        if self.key_right { self.t_yaw += cdt * 1.1 * speed; self.manual_override_timer = 10.0; }
+        if self.key_fwd { self.t_dist = (self.t_dist - cdt * move_d).max(0.005); self.manual_override_timer = 10.0; }
+        if self.key_back { self.t_dist = (self.t_dist + cdt * move_d).min(10000.0); self.manual_override_timer = 10.0; }
+        if self.key_down { self.t_pitch = (self.t_pitch - cdt * 0.8 * speed).max(-1.35); self.manual_override_timer = 10.0; }
+        if self.key_up { self.t_pitch = (self.t_pitch + cdt * 0.8 * speed).min(1.35); self.manual_override_timer = 10.0; }
 
         if director_mode && world.director_path.len() >= 2 {
             self.director_t += cdt * 0.068;
@@ -181,7 +256,7 @@ impl Camera {
             }
         }
 
-        if !self.dragging {
+        if !self.dragging && !self.panning {
             self.t_yaw += self.vel_yaw * cdt;
             self.t_pitch = (self.t_pitch + self.vel_pitch * cdt).clamp(-1.38, 1.38);
             let damp = 0.06_f32.powf(cdt);
@@ -189,15 +264,15 @@ impl Camera {
             self.vel_pitch *= damp;
         }
 
-        if !director_mode && !self.key_boost {
+        if !director_mode && !self.key_boost && self.manual_override_timer <= 0.0 {
             self.t_fov += (world.cam_fov - self.t_fov) * (cdt * 2.2).min(1.0);
         }
 
         self.t_pitch = self.t_pitch.clamp(-1.38, 1.38);
-        self.t_dist = self.t_dist.clamp(2.6, 34.0);
-        self.t_fov = self.t_fov.clamp(28.0, 86.0);
+        self.t_dist = self.t_dist.clamp(0.005, 10000.0);
+        self.t_fov = self.t_fov.clamp(12.0, 105.0);
 
-        let k = 1.0 - (-cdt * 6.5).exp();
+        let k = 1.0 - (-cdt * 9.5).exp();
         self.dist += (self.t_dist - self.dist) * k;
         self.yaw += (self.t_yaw - self.yaw) * k;
         self.pitch += (self.t_pitch - self.pitch) * k;
@@ -214,7 +289,7 @@ impl Camera {
         let ry = wy - self.pos[1];
         let rz = wz - self.pos[2];
         let z = rx * self.fwd[0] + ry * self.fwd[1] + rz * self.fwd[2];
-        if z <= 0.15 {
+        if z <= 0.005 {
             return (0.0, 0.0, z, false);
         }
         let x = rx * self.right[0] + ry * self.right[1] + rz * self.right[2];
